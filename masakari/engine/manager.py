@@ -28,6 +28,7 @@ import oslo_messaging as messaging
 from oslo_service import periodic_task
 from oslo_utils import timeutils
 
+from masakari.compute import nova
 import masakari.conf
 from masakari.engine import driver
 from masakari.engine import instance_events as virt_events
@@ -202,6 +203,25 @@ class MasakariManager(manager.Manager):
                 context, notification.source_host_uuid)
             host_name = host_obj.name
             recovery_method = host_obj.failover_segment.recovery_method
+
+            if (CONF.host_failure.require_forced_down and
+                    not nova.API().is_compute_service_forced_down(
+                        context, host_name)):
+                # Nothing has declared the host fenced, so it may still run
+                # its instances, or be back in a moment. Leave it as it is:
+                # a host put on maintenance here would have its next, real
+                # failure refused.
+                msg = ("Recovery of host '%s' is not started because the "
+                       "host is not forced down in nova.") % host_name
+                LOG.warning("Notification '%(uuid)s' ignored. %(msg)s",
+                            {'uuid': notification.notification_uuid,
+                             'msg': msg})
+                notification.message = msg
+                engine_utils.notify_about_notification_update(context,
+                    notification,
+                    action=fields.EventNotificationAction.NOTIFICATION_PROCESS,
+                    phase=fields.EventNotificationPhase.END)
+                return fields.NotificationStatus.IGNORED
 
             # Mark host on_maintenance mode as True
             update_data = {
