@@ -19,6 +19,7 @@ from alembic import script as alembic_script
 from oslo_db.sqlalchemy import enginefacade
 from oslo_db.sqlalchemy import test_fixtures
 from oslotest import base as test_base
+import sqlalchemy
 
 import masakari.conf
 from masakari.db.sqlalchemy import migration
@@ -91,6 +92,18 @@ class MigrationsWalk(
         if check_method:
             check_method(connection)
 
+    def _check_c2f4a7e91b30(self, connection):
+        indexes = {
+            index['name']: index['column_names'] for index in
+            sqlalchemy.inspect(connection).get_indexes('notifications')}
+
+        self.assertEqual(
+            ['deleted', 'status', 'created_at'],
+            indexes.get('notifications_deleted_status_created_at_idx'))
+        self.assertEqual(
+            ['deleted', 'generated_time'],
+            indexes.get('notifications_deleted_generated_time_idx'))
+
     def test_walk_versions(self):
         with self.engine.begin() as connection:
             self.config.attributes['connection'] = connection
@@ -100,6 +113,12 @@ class MigrationsWalk(
             revisions.reverse()
             for revision_script in revisions:
                 self._migrate_up(revision_script.revision, connection)
+
+    def test_notifications_are_indexed(self):
+        with self.engine.begin() as connection:
+            self.config.attributes['connection'] = connection
+            alembic_api.upgrade(self.config, 'head')
+            self._check_c2f4a7e91b30(connection)
 
 
 class TestMigrationsWalkSQLite(

@@ -1,0 +1,13 @@
+---
+upgrade:
+  - |
+    A database migration adds two indexes to the ``notifications`` table.
+    Run ``masakari-manage db sync``. On a table that was never purged the
+    migration takes as long as it takes to index it.
+other:
+  - |
+    The ``notifications`` table had no index but its keys, while every
+    masakari-engine reads it by status every two minutes and the API lists
+    it by time. Nothing removes a notification by itself either: run
+    ``masakari-manage db purge`` regularly, which also deletes the
+    notifications that ended longer ago than the given age.

@@ -129,6 +129,10 @@ class Notification(BASE, MasakariAPIBase, models.SoftDeleteMixin):
     __table_args__ = (
         schema.UniqueConstraint('notification_uuid',
                                 name='uniq_notification0uuid'),
+        Index('notifications_deleted_status_created_at_idx',
+              'deleted', 'status', 'created_at'),
+        Index('notifications_deleted_generated_time_idx',
+              'deleted', 'generated_time'),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
