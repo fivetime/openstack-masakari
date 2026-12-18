@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    Added ``[host_failure] require_forced_down``. When set, masakari-engine
+    recovers a failed host only if its nova-compute service is forced down in
+    Nova, and otherwise fails the recovery without disabling the service or
+    evacuating an instance. Use it where something else fences the host and
+    sets ``forced_down`` afterwards, so that a notification alone can never
+    start an evacuation from a host that still runs. It is off by default.

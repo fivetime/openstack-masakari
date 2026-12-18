@@ -48,6 +48,21 @@ EVACUATION_FAILED = ('failed', 'error')
 TASKFLOW_CONF = cfg.CONF.taskflow_driver_recovery_flows
 
 
+def _require_forced_down(task, host_name):
+    """Refuse to recover a host that nothing has declared fenced."""
+    if not CONF.host_failure.require_forced_down:
+        return
+    if task.novaclient.is_compute_service_forced_down(task.context,
+                                                      host_name):
+        return
+
+    msg = ("Host '%s' is not forced down in nova, so it may still run its "
+           "instances. It is not recovered.") % host_name
+    LOG.error(msg)
+    task.update_details(msg, 1.0)
+    raise exception.HostRecoveryFailureException(message=msg)
+
+
 class DisableComputeServiceTask(base.MasakariTask):
     def __init__(self, context, novaclient, **kwargs):
         kwargs['requires'] = ["host_name"]
@@ -55,6 +70,7 @@ class DisableComputeServiceTask(base.MasakariTask):
                                                         **kwargs)
 
     def execute(self, host_name):
+        _require_forced_down(self, host_name)
         msg = "Disabling compute service on host: '%s'" % host_name
         self.update_details(msg)
         self.novaclient.enable_disable_service(self.context, host_name,
@@ -498,6 +514,7 @@ class EvacuateInstancesTask(base.MasakariTask):
                         {'uuid': instance.id, 'error': unlock_err})
 
     def execute(self, host_name, notification_uuid, reserved_host=None):
+        _require_forced_down(self, host_name)
         all_vmoves = objects.VMoveList.get_all_vmoves(
             self.context, notification_uuid, status=fields.VMoveStatus.PENDING)
         instance_list = [i.instance_uuid for i in all_vmoves]
