@@ -278,15 +278,15 @@ class MasakariManager(manager.Manager):
                      {'notification_uuid': notification.notification_uuid,
                       'type': notification.type})
 
-            # Get notification from db
-            notification_db = objects.Notification.get_by_uuid(context,
-                                        notification.notification_uuid)
-
-            # NOTE(tpatil): To fix bug 1773132, process notification only
-            # if the notification status is New and the current notification
-            # from DB status is Not New to avoid recovering from failure twice
-            if (notification.status == fields.NotificationStatus.NEW and
-                    notification_db.status != fields.NotificationStatus.NEW):
+            # Take the notification. Another engine may hold a copy of it
+            # too: the periodic tasks of every engine read the same list,
+            # and the lock above is only good within this process. The
+            # database decides, in one statement, and refuses a copy that
+            # is not current any more. That also covers bug 1773132, where
+            # a notification was recovered twice.
+            if not notification.claim(fields.NotificationStatus.RUNNING):
+                notification_db = objects.Notification.get_by_uuid(
+                    context, notification.notification_uuid)
                 LOG.warning("Processing of notification is skipped to avoid "
                             "recovering from failure twice. "
                             "Notification received is '%(uuid)s' "
@@ -296,13 +296,7 @@ class MasakariManager(manager.Manager):
                             {"uuid": notification.notification_uuid,
                             "new_status": notification.status,
                             "old_status": notification_db.status})
-                return
-
-            update_data = {
-                'status': fields.NotificationStatus.RUNNING,
-            }
-            notification.update(update_data)
-            notification.save()
+                return False
 
             if notification.type == fields.NotificationType.PROCESS:
                 notification_status = self._handle_notification_type_process(
@@ -324,13 +318,14 @@ class MasakariManager(manager.Manager):
             }
             notification.update(update_data)
             notification.save()
+            return True
 
         engine_utils.notify_about_notification_update(context,
             notification,
             action=fields.EventNotificationAction.NOTIFICATION_PROCESS,
             phase=fields.EventNotificationPhase.START)
 
-        do_process_notification(notification)
+        return do_process_notification(notification)
 
     def process_notification(self, context, notification=None):
         """Processes the notification"""
@@ -362,32 +357,27 @@ class MasakariManager(manager.Manager):
                                                               filters=filters)
 
         for notification in notifications_list:
-            if (notification.status == fields.NotificationStatus.ERROR or
+            if not (notification.status == fields.NotificationStatus.ERROR or
                     (notification.status == fields.NotificationStatus.NEW and
-                timeutils.is_older_than(
-                    notification.generated_time,
-                    CONF.retry_notification_new_status_interval))):
-                self._process_notification(context, notification)
+                     timeutils.is_older_than(
+                         notification.generated_time,
+                         CONF.retry_notification_new_status_interval))):
+                continue
 
-            # get updated notification from db after workflow execution
-            notification_db = objects.Notification.get_by_uuid(
-                context, notification.notification_uuid)
+            if not self._process_notification(context, notification):
+                # Another engine has it. Whether it fails is up to that one.
+                continue
 
-            if notification_db.status == fields.NotificationStatus.ERROR:
-                # update notification status as failed
-                notification_status = fields.NotificationStatus.FAILED
-                update_data = {
-                    'status': notification_status
-                }
-
-                notification_db.update(update_data)
-                notification_db.save()
+            # The notification now is as the workflow left it. Fail it only
+            # if nobody touched it since.
+            if (notification.status == fields.NotificationStatus.ERROR and
+                    notification.claim(fields.NotificationStatus.FAILED)):
                 LOG.error(
                     "Periodic task 'process_unfinished_notifications': "
                     "Notification %(notification_uuid)s exits with "
                     "status: %(status)s.",
                     {'notification_uuid': notification.notification_uuid,
-                     'status': notification_status})
+                     'status': notification.status})
 
     @periodic_task.periodic_task(
         spacing=CONF.check_expired_notifications_interval)

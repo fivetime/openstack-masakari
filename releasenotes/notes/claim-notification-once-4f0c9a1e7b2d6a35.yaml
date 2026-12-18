@@ -1,0 +1,12 @@
+---
+fixes:
+  - |
+    With more than one ``masakari-engine``, a notification could be recovered
+    twice. Every engine's periodic task reads the unfinished notifications,
+    and the lock that kept two workflows apart only worked within one
+    process. An engine that held an old copy of a notification in ``error``
+    ran it again after another engine had already retried it, and could mark
+    as ``failed`` a notification that another engine was still working on.
+    An engine now takes a notification with one conditional update in the
+    database, which fails if the notification changed since the engine read
+    it, and only fails the notifications that it retried itself.

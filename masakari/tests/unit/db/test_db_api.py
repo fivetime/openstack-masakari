@@ -12,6 +12,8 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 """Unit tests for the DB API."""
+import datetime
+
 from oslo_utils import timeutils
 
 from masakari import context
@@ -465,6 +467,64 @@ class NotificationsTestCase(base.TestCase, ModelsObjectComparatorMixin):
         notification_updated = db.notification_get_by_uuid(
             self.ctxt, uuidsentinel.notification)
         self._assertEqualObjects(updated, notification_updated, ignored_keys)
+
+    def test_notification_claim(self):
+        self._create_notification(self._get_fake_values())
+        seen = db.notification_get_by_uuid(self.ctxt,
+                                           uuidsentinel.notification)
+
+        claimed = db.notification_claim(
+            self.ctxt, uuidsentinel.notification, seen['status'],
+            seen['updated_at'], {'status': 'running'})
+
+        self.assertEqual('running', claimed['status'])
+        self.assertIsNotNone(claimed['updated_at'])
+
+    def test_notification_claim_moves_the_time_on(self):
+        # Two changes within one second must still tell a stale copy apart.
+        self._create_notification(self._get_fake_values())
+        later = NOW + datetime.timedelta(days=1)
+        seen = db.notification_update(
+            self.ctxt, uuidsentinel.notification, {'updated_at': later})
+
+        claimed = db.notification_claim(
+            self.ctxt, uuidsentinel.notification, seen['status'],
+            seen['updated_at'], {'status': 'running'})
+
+        self.assertGreater(claimed['updated_at'], later)
+
+    def test_notification_claim_lost_to_another_status(self):
+        self._create_notification(self._get_fake_values())
+        seen = db.notification_get_by_uuid(self.ctxt,
+                                           uuidsentinel.notification)
+        db.notification_update(self.ctxt, uuidsentinel.notification,
+                               {'status': 'running'})
+
+        claimed = db.notification_claim(
+            self.ctxt, uuidsentinel.notification, seen['status'],
+            seen['updated_at'], {'status': 'running'})
+
+        self.assertIsNone(claimed)
+
+    def test_notification_claim_lost_to_a_later_round(self):
+        # Another engine ran the notification and left it in the status
+        # this one last saw: the copy held here is stale all the same.
+        self._create_notification(self._get_fake_values())
+        seen = db.notification_update(
+            self.ctxt, uuidsentinel.notification,
+            {'status': 'error',
+             'updated_at': NOW - datetime.timedelta(minutes=5)})
+        db.notification_update(self.ctxt, uuidsentinel.notification,
+                               {'status': 'error', 'updated_at': NOW})
+
+        claimed = db.notification_claim(
+            self.ctxt, uuidsentinel.notification, seen['status'],
+            seen['updated_at'], {'status': 'running'})
+
+        self.assertIsNone(claimed)
+        current = db.notification_get_by_uuid(self.ctxt,
+                                              uuidsentinel.notification)
+        self.assertEqual('error', current['status'])
 
     def test_notification_delete(self):
         result = self._create_notification(self._get_fake_values())
