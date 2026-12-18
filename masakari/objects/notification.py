@@ -130,6 +130,29 @@ class Notification(base.MasakariPersistentObject, base.MasakariObject,
                                                  updates)
         self._from_db_object(self._context, self, db_notification)
 
+    def claim(self, status):
+        """Set the status, unless the notification changed since it was read.
+
+        Several engines may hold a copy of one notification, and a copy may
+        be minutes old. The one whose copy is still current wins and gets the
+        new state; the others get False and must leave the notification
+        alone.
+        """
+        if self.obj_attr_is_set('updated_at'):
+            updated_at = self.updated_at
+        else:
+            updated_at = db.notification_get_by_uuid(
+                self._context, self.notification_uuid)['updated_at']
+
+        db_notification = db.notification_claim(
+            self._context, self.notification_uuid, self.status, updated_at,
+            {'status': status})
+        if db_notification is None:
+            return False
+
+        self._from_db_object(self._context, self, db_notification)
+        return True
+
     @base.remotable
     def destroy(self):
         if not self.obj_attr_is_set('id'):

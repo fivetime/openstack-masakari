@@ -16,6 +16,7 @@
 import datetime
 from unittest import mock
 
+import fixtures
 from oslo_utils import importutils
 from oslo_utils import timeutils
 
@@ -58,6 +59,10 @@ class EngineManagerUnitTestCase(base.NoDBTestCase):
         rpc.init(CONF)
         self.engine = importutils.import_object(CONF.engine_manager)
         self.context = context.RequestContext()
+        # No database here: taking a notification succeeds unless a test
+        # says that another engine has it.
+        self.mock_claim = self.useFixture(fixtures.MockPatchObject(
+            notification_obj.Notification, 'claim', return_value=True)).mock
 
     def _fake_notification_workflow(self, exc=None):
         if exc:
@@ -768,6 +773,7 @@ class EngineManagerUnitTestCase(base.NoDBTestCase):
     def test_process_notification_stop_from_recovery_failure(self,
                                                      mock_get_noti):
         noti_new = _get_vm_type_notification()
+        self.mock_claim.return_value = False
         mock_get_noti.return_value = _get_vm_type_notification(
             status="failed")
 
@@ -788,6 +794,66 @@ class EngineManagerUnitTestCase(base.NoDBTestCase):
 
             self.assertEqual(expected_log, args[0])
             self.assertEqual(expected_log_args_1, args[1])
+
+    @mock.patch.object(notification_obj.Notification, "save")
+    @mock.patch.object(manager.MasakariManager,
+                       "_handle_notification_type_instance")
+    def test_process_notification_taken_by_another_engine(
+            self, mock_handle, mock_save, mock_get_noti):
+        # A copy in 'error' that another engine is running again by now:
+        # the database says 'running', and this engine must leave it alone.
+        notification = _get_vm_type_notification(status="error")
+        self.mock_claim.return_value = False
+        mock_get_noti.return_value = _get_vm_type_notification(
+            status="running")
+
+        self.assertFalse(self.engine._process_notification(
+            self.context, notification=notification))
+
+        self.mock_claim.assert_called_once_with(
+            fields.NotificationStatus.RUNNING)
+        mock_handle.assert_not_called()
+        mock_save.assert_not_called()
+
+    @mock.patch.object(notification_obj.NotificationList, "get_all")
+    @mock.patch.object(notification_obj.Notification, "save")
+    @mock.patch.object(manager.MasakariManager,
+                       "_handle_notification_type_instance")
+    def test_unfinished_notification_of_another_engine_is_not_failed(
+            self, mock_handle, mock_save, mock_get_all, mock_get_noti):
+        # The other engine tried again and ended in 'error' as well. Its own
+        # periodic task fails the notification; this one must not, and must
+        # not try a third time either.
+        notification = _get_vm_type_notification(status="error")
+        mock_get_all.return_value = [notification]
+        self.mock_claim.return_value = False
+        mock_get_noti.return_value = _get_vm_type_notification(
+            status="error")
+
+        self.engine._process_unfinished_notifications(self.context)
+
+        mock_handle.assert_not_called()
+        mock_save.assert_not_called()
+        self.mock_claim.assert_called_once_with(
+            fields.NotificationStatus.RUNNING)
+
+    @mock.patch.object(notification_obj.NotificationList, "get_all")
+    @mock.patch.object(notification_obj.Notification, "save")
+    @mock.patch.object(manager.MasakariManager,
+                       "_handle_notification_type_instance")
+    def test_unfinished_notification_fails_after_its_retry(
+            self, mock_handle, mock_save, mock_get_all, mock_get_noti):
+        notification = _get_vm_type_notification(status="error")
+        mock_get_all.return_value = [notification]
+        mock_handle.return_value = fields.NotificationStatus.ERROR
+
+        self.engine._process_unfinished_notifications(self.context)
+
+        mock_handle.assert_called_once()
+        self.assertEqual(
+            [mock.call(fields.NotificationStatus.RUNNING),
+             mock.call(fields.NotificationStatus.FAILED)],
+            self.mock_claim.call_args_list)
 
     @mock.patch('masakari.compute.nova.novaclient')
     @mock.patch('masakari.engine.drivers.taskflow.host_failure.'

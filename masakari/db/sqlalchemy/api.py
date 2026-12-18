@@ -618,6 +618,29 @@ def notification_update(context, notification_uuid, values):
 
 @oslo_db_api.wrap_db_retry(max_retries=5, retry_on_deadlock=True)
 @context_manager.writer
+def notification_claim(context, notification_uuid, status, updated_at,
+                       values):
+    if updated_at is not None:
+        updated_at = updated_at.replace(tzinfo=None)
+    values = dict(values)
+    # Always move the time on, so that a copy read before this is stale.
+    # The column keeps whole seconds.
+    now = timeutils.utcnow().replace(microsecond=0)
+    if updated_at is not None and now <= updated_at:
+        now = updated_at + datetime.timedelta(seconds=1)
+    values['updated_at'] = now
+
+    count = model_query(context, models.Notification).filter_by(
+        notification_uuid=notification_uuid, status=status,
+        updated_at=updated_at).update(values, synchronize_session=False)
+    if count != 1:
+        return None
+
+    return _notification_get_by_uuid(context, notification_uuid)
+
+
+@oslo_db_api.wrap_db_retry(max_retries=5, retry_on_deadlock=True)
+@context_manager.writer
 def notification_delete(context, notification_uuid):
 
     count = model_query(context, models.Notification

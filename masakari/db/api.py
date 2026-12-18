@@ -351,6 +351,26 @@ def notification_update(context, notification_uuid, values):
     return IMPL.notification_update(context, notification_uuid, values)
 
 
+def notification_claim(context, notification_uuid, status, updated_at,
+                       values):
+    """Update a notification that nobody changed since the caller read it.
+
+    Several engines may hold a copy of one notification. This lets one of them
+    take it: the update happens only while the notification still has the
+    status and the time of last update that the caller saw.
+
+    :param context: context to query under
+    :param notification_uuid: uuid of the notification
+    :param status: status the caller saw
+    :param updated_at: time of last update the caller saw, or None
+    :param values: dict of values to set
+
+    :returns: the updated notification, or None if it had changed
+    """
+    return IMPL.notification_claim(context, notification_uuid, status,
+                                   updated_at, values)
+
+
 def notification_delete(context, notification_uuid):
     """Delete the notification.
 
