@@ -69,6 +69,20 @@ The default is the same for both failure types (host, instance) but the value
 can be overridden to make the metadata key different per failure type.
     """),
 
+    cfg.BoolOpt('require_forced_down',
+                default=False,
+                help="""
+Operators can decide whether a host must be forced down in Nova before its
+instances are evacuated.
+Masakari neither fences a host nor checks that it is fenced. An evacuation
+from a host that still runs, for example one that only lost its management
+network, can make an instance run in two places and corrupt its disks. Where
+something else fences the failed host and then sets ``forced_down`` on its
+nova-compute service, set this to True: the recovery of a host that is not
+forced down then fails without disabling its service or evacuating anything.
+When set to False, the state of ``forced_down`` is not considered.
+    """),
+
     cfg.BoolOpt('ignore_instances_in_error_state',
                 default=False,
                 help="""

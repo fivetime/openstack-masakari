@@ -238,6 +238,42 @@ class NovaApiTestCase(base.TestCase):
             'fake_id', 'fake_reason')
 
     @mock.patch('masakari.compute.nova.novaclient')
+    def test_is_compute_service_forced_down(self, mock_novaclient):
+        mock_services = mock.MagicMock()
+        mock_novaclient.return_value = mock.MagicMock(services=mock_services)
+        mock_services.list.return_value = [mock.MagicMock(forced_down=True)]
+
+        self.assertTrue(
+            self.api.is_compute_service_forced_down(self.ctx, 'fake'))
+
+        mock_services.list.assert_called_once_with(binary='nova-compute',
+                                                   host='fake')
+
+    @mock.patch('masakari.compute.nova.novaclient')
+    def test_is_compute_service_forced_down_not_all(self, mock_novaclient):
+        mock_services = mock.MagicMock()
+        mock_novaclient.return_value = mock.MagicMock(services=mock_services)
+        mock_services.list.return_value = [mock.MagicMock(forced_down=True),
+                                           mock.MagicMock(forced_down=False)]
+
+        self.assertFalse(
+            self.api.is_compute_service_forced_down(self.ctx, 'fake'))
+
+    @mock.patch('masakari.compute.nova.novaclient')
+    def test_is_compute_service_forced_down_unknown(self, mock_novaclient):
+        # No service, or an answer without the field, is not a yes.
+        mock_services = mock.MagicMock()
+        mock_novaclient.return_value = mock.MagicMock(services=mock_services)
+
+        mock_services.list.return_value = []
+        self.assertFalse(
+            self.api.is_compute_service_forced_down(self.ctx, 'fake'))
+
+        mock_services.list.return_value = [mock.MagicMock(spec=['id'])]
+        self.assertFalse(
+            self.api.is_compute_service_forced_down(self.ctx, 'fake'))
+
+    @mock.patch('masakari.compute.nova.novaclient')
     def test_is_service_disabled(self, mock_novaclient):
         host_name = 'fake'
         binary = "nova-compute"

@@ -188,6 +188,19 @@ class API(object):
                    for service in services)
 
     @translate_nova_exception
+    def is_compute_service_forced_down(self, context, host_name):
+        """Whether every nova-compute of a host is forced down.
+
+        Whoever fences a host sets this in Nova once the host can no longer
+        run a guest. No service, or no answer about it, is not a yes.
+        """
+        nova = novaclient(context)
+        services = nova.services.list(host=host_name, binary='nova-compute')
+        return bool(services) and all(
+            getattr(service, 'forced_down', False) is True
+            for service in services)
+
+    @translate_nova_exception
     def evacuate_instance(self, context, uuid, target=None):
         """Evacuate an instance from failed host to specified host."""
         msg = ('Call evacuate command for instance %(uuid)s on host '

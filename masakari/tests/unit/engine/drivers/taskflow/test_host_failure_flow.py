@@ -100,6 +100,60 @@ class HostFailureTestCase(base.TestCase):
         mock_enable_disable.assert_called_once_with(
             self.ctxt, self.instance_host, reason=self.disabled_reason)
 
+    @mock.patch.object(nova.API, "is_compute_service_forced_down")
+    def test_disable_compute_service_needs_forced_down(
+            self, mock_forced_down, mock_unlock, mock_lock,
+            mock_enable_disable):
+        # Nothing has proved that the host is fenced: no step of the
+        # recovery may run, not even the one that disables the service.
+        self.override_config("require_forced_down", True, "host_failure")
+        mock_forced_down.return_value = False
+        task = host_failure.DisableComputeServiceTask(self.ctxt,
+                                                      self.novaclient)
+
+        self.assertRaises(exception.HostRecoveryFailureException,
+                          task.execute, self.instance_host)
+
+        mock_forced_down.assert_called_once_with(self.ctxt,
+                                                 self.instance_host)
+        mock_enable_disable.assert_not_called()
+
+    @mock.patch.object(nova.API, "is_compute_service_forced_down")
+    def test_disable_compute_service_of_forced_down_host(
+            self, mock_forced_down, mock_unlock, mock_lock,
+            mock_enable_disable):
+        self.override_config("require_forced_down", True, "host_failure")
+        mock_forced_down.return_value = True
+
+        self._test_disable_compute_service(mock_enable_disable)
+
+    @mock.patch.object(nova.API, "is_compute_service_forced_down")
+    def test_forced_down_is_not_asked_by_default(
+            self, mock_forced_down, mock_unlock, mock_lock,
+            mock_enable_disable):
+        self._test_disable_compute_service(mock_enable_disable)
+
+        mock_forced_down.assert_not_called()
+
+    @mock.patch.object(nova.API, "evacuate_instance")
+    @mock.patch.object(nova.API, "is_compute_service_forced_down")
+    def test_evacuate_instances_needs_forced_down(
+            self, mock_forced_down, mock_evacuate, mock_unlock, mock_lock,
+            mock_enable_disable):
+        # The tasks of a flow are configurable, so the task that evacuates
+        # asks for itself.
+        self.override_config("require_forced_down", True, "host_failure")
+        mock_forced_down.return_value = False
+        task = host_failure.EvacuateInstancesTask(
+            self.ctxt, self.novaclient,
+            update_host_method=manager.update_host_method)
+
+        self.assertRaises(exception.HostRecoveryFailureException,
+                          task.execute, self.instance_host,
+                          self.notification_uuid)
+
+        mock_evacuate.assert_not_called()
+
     def _test_instance_list(self, instances_evacuation_count):
         task = host_failure.PrepareHAEnabledInstancesTask(self.ctxt,
                                                           self.novaclient)
