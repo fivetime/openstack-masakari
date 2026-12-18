@@ -367,6 +367,38 @@ class EngineManagerUnitTestCase(base.NoDBTestCase):
                       phase=phase_end)]
         mock_notify_about_notification_update.assert_has_calls(notify_calls)
 
+    @mock.patch.object(nova.API, "is_compute_service_forced_down")
+    @mock.patch.object(host_obj.Host, "get_by_uuid")
+    @mock.patch.object(host_obj.Host, "save")
+    @mock.patch.object(host_obj.Host, "update")
+    @mock.patch("masakari.engine.drivers.taskflow."
+                "TaskFlowDriver.execute_host_failure")
+    @mock.patch.object(notification_obj.Notification, "save")
+    def test_process_notification_host_not_forced_down_is_ignored(
+            self, mock_notification_save, mock_host_failure,
+            mock_host_update, mock_host_save, mock_host_obj,
+            mock_forced_down, mock_notification_get):
+        # The host may only have rebooted. It must stay as it is: a host
+        # left on maintenance would have its next, real failure refused.
+        self.override_config("require_forced_down", True, "host_failure")
+        notification = self._get_compute_host_type_notification()
+        mock_notification_get.return_value = notification
+        fake_host = fakes.create_fake_host()
+        fake_host.failover_segment = fakes.create_fake_failover_segment()
+        mock_host_obj.return_value = fake_host
+        mock_forced_down.return_value = False
+
+        self.engine._process_notification(self.context,
+                                          notification=notification)
+
+        self.assertEqual("ignored", notification.status)
+        self.assertIn("forced down", notification.message)
+        mock_forced_down.assert_called_once_with(self.context,
+                                                 fake_host.name)
+        mock_host_update.assert_not_called()
+        mock_host_save.assert_not_called()
+        mock_host_failure.assert_not_called()
+
     @mock.patch.object(host_obj.Host, "get_by_uuid")
     @mock.patch.object(host_obj.Host, "save")
     @mock.patch.object(host_obj.Host, "update")

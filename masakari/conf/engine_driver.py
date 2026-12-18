@@ -78,8 +78,9 @@ Masakari neither fences a host nor checks that it is fenced. An evacuation
 from a host that still runs, for example one that only lost its management
 network, can make an instance run in two places and corrupt its disks. Where
 something else fences the failed host and then sets ``forced_down`` on its
-nova-compute service, set this to True: the recovery of a host that is not
-forced down then fails without disabling its service or evacuating anything.
+nova-compute service, set this to True: a notification about a host that is
+not forced down is then ignored, and the host is not put on maintenance, not
+disabled and not evacuated.
 When set to False, the state of ``forced_down`` is not considered.
     """),
 
