@@ -126,10 +126,18 @@ class API(object):
         return timeutils.normalize_time(at) + (
             datetime.timedelta(seconds=time.monotonic() - monotonic))
 
+    def _url(self, path):
+        endpoint = self._adapter().get_endpoint()
+        if not endpoint:
+            raise Unavailable(reason='it is not in the service catalog')
+        # The catalog usually names Zun with the version of its API.
+        return endpoint.rstrip('/').removesuffix('/v1') + path
+
     def _request(self, method, path, **params):
         try:
             response = self._adapter().request(
-                path, method, params=params or None, raise_exc=False,
+                self._url(path), method, params=params or None,
+                raise_exc=False,
                 timeout=CONF.container_host_failure.api_timeout,
                 headers={'OpenStack-API-Version':
                          'container %s' % API_VERSION,

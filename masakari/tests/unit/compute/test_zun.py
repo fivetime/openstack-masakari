@@ -20,6 +20,7 @@ from masakari import context
 from masakari import exception
 from masakari.tests.unit import base
 
+ZUN = 'http://zun:9517'
 DATE = 'Wed, 30 Dec 2026 10:00:00 GMT'
 
 
@@ -45,13 +46,15 @@ class ZunClientTestCase(base.TestCase):
         super(ZunClientTestCase, self).setUp()
         self.api = zun.API(context.get_admin_context())
         self.client = mock.Mock()
+        self.client.get_endpoint.return_value = ZUN + '/v1'
         self.api._client = self.client
 
     def _answer(self, *responses):
         self.client.request.side_effect = responses
 
     def _asked(self):
-        return [(call.args[1], call.args[0], call.kwargs['params'])
+        return [(call.args[1], call.args[0].removeprefix(ZUN),
+                 call.kwargs['params'])
                 for call in self.client.request.call_args_list]
 
     @mock.patch('masakari.compute.nova.privileged_session')
@@ -64,6 +67,18 @@ class ZunClientTestCase(base.TestCase):
             ('container', 'zun', 'internal'),
             (client.service_type, client.service_name, client.interface))
         self.assertIs(mock_session.return_value, client.session)
+
+    def test_the_catalog_may_name_the_version_or_not(self):
+        for endpoint in (ZUN, ZUN + '/', ZUN + '/v1', ZUN + '/v1/'):
+            self.client.get_endpoint.return_value = endpoint
+            self._answer(Response(body={'services': []}))
+            self.api.is_host_fenced('h')
+            self.assertEqual(ZUN + '/v1/services',
+                             self.client.request.call_args.args[0])
+
+    def test_zun_is_not_in_the_catalog(self):
+        self.client.get_endpoint.return_value = None
+        self.assertRaises(zun.Unavailable, self.api.is_host_fenced, 'h')
 
     def test_the_version_is_asked_for(self):
         self._answer(Response(body={'services': []}))
