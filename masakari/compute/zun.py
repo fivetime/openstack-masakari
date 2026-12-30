@@ -34,7 +34,7 @@ CONF = masakari.conf.CONF
 LOG = logging.getLogger(__name__)
 
 # The first version with evacuate and moves.
-API_VERSION = '1.84'
+API_VERSION = '1.85'
 
 CONTAINER = 'container'
 CAPSULE = 'capsule'

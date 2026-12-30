@@ -70,7 +70,7 @@ class ZunClientTestCase(base.TestCase):
         self.api.is_host_fenced('h')
 
         headers = self.client.request.call_args.kwargs['headers']
-        self.assertEqual('container 1.84', headers['OpenStack-API-Version'])
+        self.assertEqual('container 1.85', headers['OpenStack-API-Version'])
 
     def _fenced(self, *services):
         self._answer(Response(body={'services': list(services)}))

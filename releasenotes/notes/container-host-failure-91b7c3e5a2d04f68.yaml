@@ -24,7 +24,7 @@ features:
     ``recovery.not-on-host``.
 
     When the engine that recovers such a host stops, another one goes on
-    where it was. It needs the version 1.84 of Zun's API.
+    where it was. It needs the version 1.85 of Zun's API.
   - |
     The version 1.4 of the API adds ``resource_type`` to vmoves. It is
     ``server``, ``container`` or ``capsule``, and tells what
