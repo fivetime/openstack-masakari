@@ -186,6 +186,10 @@ class ContainerRecoveryTestCase(base.TestCase):
         self.assertIs(expected, type(raised))
         return raised
 
+    def _reason(self, uuid):
+        """The code a message starts with. Alerts are made of these."""
+        return self._vmoves()[uuid].message.split(': ')[0]
+
     def _asked(self, uuid):
         return [at for at, asked in self.zun.asked if asked == uuid]
 
@@ -274,8 +278,7 @@ class ContainerRecoveryTestCase(base.TestCase):
         statuses = self._statuses()
         self.assertEqual(STATUS.SUCCEEDED, statuses.pop(uuids.fine))
         self.assertEqual([STATUS.IGNORED] * 3, list(statuses.values()))
-        self.assertIn(zun.NO_COMPATIBLE_HOST,
-                      self._vmoves()[uuids.c2].message)
+        self.assertEqual('move.no-compatible-host', self._reason(uuids.c2))
 
     def test_busy_is_tried_again(self):
         self.zun.add(uuids.one)
@@ -294,6 +297,7 @@ class ContainerRecoveryTestCase(base.TestCase):
 
         self.assertIn(zun.BUSY, self._vmoves()[uuids.one].message)
         self.assertLess(self.zun.seconds, 700)
+        self.assertEqual('recovery.not-accepted', self._reason(uuids.one))
 
     def test_fenced_too_recent_holds_for_the_host(self):
         self.zun.add(uuids.one)
@@ -325,6 +329,7 @@ class ContainerRecoveryTestCase(base.TestCase):
                           uuids.two: STATUS.FAILED,
                           uuids.three: STATUS.FAILED}, self._statuses())
         self.assertEqual([], self._asked(uuids.three))
+        self.assertEqual('recovery.host-not-fenced', self._reason(uuids.two))
 
     def test_a_move_past_its_time_is_abandoned(self):
         self.zun.add(uuids.one)
@@ -336,6 +341,7 @@ class ContainerRecoveryTestCase(base.TestCase):
         self.assertEqual(uuids.one, uuid)
         self.assertTrue(600 <= at <= 610, at)
         self.assertEqual(STATUS.FAILED, self._statuses()[uuids.one])
+        self.assertEqual('recovery.move-abandoned', self._reason(uuids.one))
 
     def test_a_move_that_is_done_just_before_it_is_abandoned(self):
         self.zun.add(uuids.one)
@@ -360,7 +366,7 @@ class ContainerRecoveryTestCase(base.TestCase):
 
         self.assertEqual(1, len(self.zun.abandoned))
         self.assertTrue(900 <= self.zun.seconds <= 920, self.zun.seconds)
-        self.assertIn('still at it', self._vmoves()[uuids.one].message)
+        self.assertEqual('recovery.abandon-stuck', self._reason(uuids.one))
 
     def test_a_move_that_fails_does_not_stop_the_others(self):
         self.zun.add(uuids.one)
@@ -377,7 +383,8 @@ class ContainerRecoveryTestCase(base.TestCase):
         self.assertNotIn(uuids.two, str(raised))
         self.assertEqual({uuids.one: STATUS.FAILED,
                           uuids.two: STATUS.SUCCEEDED}, self._statuses())
-        self.assertEqual('image not found', self._vmoves()[uuids.one].message)
+        self.assertEqual('recovery.move-failed: image not found',
+                         self._vmoves()[uuids.one].message)
 
     def test_a_deleted_one_is_no_failure(self):
         self.zun.add(uuids.one)
@@ -388,6 +395,7 @@ class ContainerRecoveryTestCase(base.TestCase):
         recovery.run()
 
         self.assertEqual(STATUS.IGNORED, self._statuses()[uuids.one])
+        self.assertEqual('recovery.not-on-host', self._reason(uuids.one))
 
     def test_not_found_but_still_there_is_a_failure(self):
         # Hidden from this user, for one.
@@ -395,12 +403,14 @@ class ContainerRecoveryTestCase(base.TestCase):
         self.zun.refusals[uuids.one] = exception.NotFound('hidden')
         self._fails()
         self.assertEqual(STATUS.FAILED, self._statuses()[uuids.one])
+        self.assertEqual('recovery.not-accepted', self._reason(uuids.one))
 
     def test_rejected_is_a_failure_at_once(self):
         self.zun.add(uuids.one)
         self.zun.refusals[uuids.one] = zun.Rejected(reason='no')
         self._fails()
         self.assertEqual(1, len(self.zun.asked))
+        self.assertEqual('recovery.rejected', self._reason(uuids.one))
 
     def test_an_old_move_is_not_taken_for_this_one(self):
         # It went away and came back long ago.
@@ -494,6 +504,7 @@ class ContainerRecoveryTestCase(base.TestCase):
         self._fails()
 
         self.assertLess(self.zun.seconds, 700)
+        self.assertEqual('recovery.zun-unavailable', self._reason(uuids.one))
 
     def test_may_run(self):
         self.assertTrue(self._recovery().may_run())
@@ -531,3 +542,66 @@ class ContainerRecoveryTestCase(base.TestCase):
         notification.claim.return_value = False
         self.assertRaises(exception.NotificationTakenOverException,
                           keep_alive)
+
+    def test_a_listing_that_lags_does_not_end_a_move(self):
+        # It still shows how a move of long ago ended.
+        self.zun.add(uuids.one)
+        old = self.zun.record(uuids.one, status=zun.MOVE_ERROR,
+                              created_at='2020-01-01T00:00:00')
+        real = self.zun.moves
+        self.zun.moves = lambda host: (
+            {uuids.one: dict(old)} if self.zun.seconds < 30 else real(host))
+
+        self._run()
+
+        self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])
+
+    def test_a_refusal_of_what_was_accepted_does_not_end_it(self):
+        # It was done just before it was asked for again.
+        self.zun.add(uuids.one)
+        self.zun.default_takes = None
+        real = self.zun.evacuate
+
+        def evacuate(resource_type, uuid):
+            if self.zun.records:
+                self.zun.finish(self.zun.records[0])
+                raise zun.Refused(code=zun.FINISHED)
+            return real(resource_type, uuid)
+        self.zun.evacuate = evacuate
+
+        self._run()
+
+        self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])
+
+    def test_not_fenced_is_looked_at_twice(self):
+        self.zun.add(uuids.one)
+        self.zun.refusals[uuids.one] = zun.Refused(code=zun.NOT_FENCED)
+        self.zun.at(100, self.zun.refusals.clear)
+
+        self._run()
+
+        self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])
+
+    def test_each_absence_of_zun_counts_by_itself(self):
+        self.override_config('max_concurrent_moves', 1,
+                             'container_host_failure')
+        for number in range(5):
+            self.zun.add(getattr(uuids, 'c%d' % number))
+        self.zun.default_takes = 200
+        for start in (20, 640):
+            self.zun.at(start, lambda: setattr(self.zun, 'down', True))
+            self.zun.at(start + 60, lambda: setattr(self.zun, 'down', False))
+
+        self._run()
+
+        self.assertEqual({STATUS.SUCCEEDED}, set(self._statuses().values()))
+
+    def test_the_wait_for_the_fence_does_not_count(self):
+        self.zun.add(uuids.one)
+        self.zun.refusals[uuids.one] = zun.Refused(
+            code=zun.FENCED_TOO_RECENT, retry_after=700)
+        self.zun.at(700, self.zun.refusals.clear)
+
+        self._run()
+
+        self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])

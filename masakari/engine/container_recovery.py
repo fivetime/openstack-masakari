@@ -57,6 +57,17 @@ LEFT_ALONE = {
                             'recovered with its host',
 }
 
+# The message of a vmove that did not succeed starts with one of these, or
+# with the code of Zun's refusal, and a colon. Alerts are made of them.
+MOVE_FAILED = 'recovery.move-failed'
+MOVE_ABANDONED = 'recovery.move-abandoned'
+ABANDON_STUCK = 'recovery.abandon-stuck'
+NOT_ACCEPTED = 'recovery.not-accepted'
+HOST_NOT_FENCED = 'recovery.host-not-fenced'
+REJECTED = 'recovery.rejected'
+ZUN_UNAVAILABLE = 'recovery.zun-unavailable'
+NOT_ON_HOST = 'recovery.not-on-host'
+
 
 def is_container_segment(segment):
     return (segment.service_type or '').lower() == SERVICE_TYPE
@@ -191,8 +202,9 @@ class ContainerHostRecovery(object):
             LOG.error("Failed to move %(type)s %(uuid)s from host "
                       "'%(host)s': %(why)s", what)
 
-    def _fail(self, move, message):
-        self._end(move, fields.VMoveStatus.FAILED, message)
+    def _fail(self, move, code, message):
+        self._end(move, fields.VMoveStatus.FAILED,
+                  '%s: %s' % (code, message))
 
     def _has_left(self, move):
         """Settle a move whose container or capsule left the host.
@@ -212,7 +224,7 @@ class ContainerHostRecovery(object):
                       dest_host=record.get('dest_host'))
         else:
             self._end(move, fields.VMoveStatus.IGNORED,
-                      'it is not on the host any more')
+                      '%s: it is not on the host any more' % NOT_ON_HOST)
         return True
 
     def _accepted(self, move, record):
@@ -234,7 +246,7 @@ class ContainerHostRecovery(object):
         except zun.Unavailable as e:
             move.problem = str(e)
         except zun.Rejected as e:
-            self._fail(move, str(e))
+            self._fail(move, REJECTED, str(e))
         except exception.NotFound as e:
             move.problem = str(e)
             self._has_left(move)
@@ -277,7 +289,7 @@ class ContainerHostRecovery(object):
             # It has ended by itself; its record tells how.
             move.problem = str(e)
         except zun.Rejected as e:
-            self._fail(move, str(e))
+            self._fail(move, REJECTED, str(e))
             return
         move.abandoned = time.monotonic()
 
@@ -295,14 +307,16 @@ class ContainerHostRecovery(object):
                           dest_host=record.get('dest_host'))
                 return
             if record['status'] in zun.MOVE_ENDS:
-                self._fail(move, why.strip())
+                self._fail(move, MOVE_ABANDONED if record['status'] ==
+                           zun.MOVE_ABANDONED else MOVE_FAILED, why.strip())
                 return
 
         now = time.monotonic()
         if move.abandoned is not None:
             if now - move.abandoned >= self.conf.abandon_timeout:
-                self._fail(move, 'abandoned after %d seconds, and Zun is '
-                                 'still at it' % self.conf.move_timeout)
+                self._fail(move, ABANDON_STUCK,
+                           'abandoned after %d seconds, and Zun is still at '
+                           'it' % self.conf.move_timeout)
             return
         age = self.zun.now() - timeutils.normalize_time(started)
         if age.total_seconds() >= self.conf.move_timeout:
@@ -326,10 +340,11 @@ class ContainerHostRecovery(object):
                 continue
             now = time.monotonic()
             if self.not_fenced:
-                self._fail(move, 'not moved: the host is not fenced any more')
+                self._fail(move, HOST_NOT_FENCED,
+                           'not moved: the host is not fenced any more')
             elif (move.asked_first is not None and
                     now - move.asked_first >= self.conf.move_timeout):
-                self._fail(move, 'not accepted within %d seconds: %s' % (
+                self._fail(move, NOT_ACCEPTED, 'not within %d seconds: %s' % (
                     self.conf.move_timeout, move.problem))
             elif (slots > 0 and now >= move.ask_next and
                     now >= self.ask_none_before):
@@ -345,7 +360,8 @@ class ContainerHostRecovery(object):
                     {'host': self.host, 'error': error})
         if now - self.unavailable_since >= self.conf.move_timeout:
             for move in moves:
-                self._fail(move, 'its state is unknown: %s' % error)
+                self._fail(move, ZUN_UNAVAILABLE,
+                           'its state is unknown: %s' % error)
 
     def run(self):
         self._prepare()
