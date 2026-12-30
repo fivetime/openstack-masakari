@@ -27,6 +27,15 @@ from masakari.policies import vmoves as vmove_policies
 ALIAS = "vmoves"
 
 
+# Kept for the engine only.
+INTERNAL_FIELDS = ('original_vm_state',)
+
+
+def _view(vmove):
+    return {key: value for key, value in vmove.items()
+            if key not in INTERNAL_FIELDS}
+
+
 class VMovesController(wsgi.Controller):
     """The VM move API controller for the Instance HA."""
 
@@ -66,7 +75,7 @@ class VMovesController(wsgi.Controller):
         except exception.NotificationNotFound as ex:
             raise exc.HTTPNotFound(explanation=ex.format_message())
 
-        return {'vmoves': vmoves}
+        return {'vmoves': [_view(vmove) for vmove in vmoves]}
 
     @extensions.expected_errors((HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN,
                                  HTTPStatus.NOT_FOUND))
@@ -81,7 +90,7 @@ class VMovesController(wsgi.Controller):
         except (exception.NotificationNotFound, exception.VMoveNotFound) as e:
             raise exc.HTTPNotFound(explanation=e.format_message())
 
-        return {'vmove': vmove}
+        return {'vmove': _view(vmove)}
 
 
 class VMoves(extensions.V1APIExtensionBase):

@@ -40,7 +40,8 @@ fake_vmove = {
     'end_time': None,
     'status': 'pending',
     'type': 'evacuation',
-    'message': None
+    'message': None,
+    'original_vm_state': None
     }
 
 

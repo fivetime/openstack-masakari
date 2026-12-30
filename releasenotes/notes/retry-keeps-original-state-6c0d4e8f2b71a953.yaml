@@ -1,0 +1,20 @@
+---
+fixes:
+  - |
+    A host failure notification that is processed again after a failure now
+    recovers an instance to the state it was in before the host failed. The
+    first run leaves an instance it could not evacuate, for want of a valid
+    host for example, in ``error``. The second run took that for the state
+    before the failure, and stopped the instance and set it to ``error``
+    again after evacuating it. With ``ignore_instances_in_error_state`` it
+    skipped the instance.
+  - |
+    The result of a notification that is processed again is now judged by the
+    last attempt at each instance. Before, one instance the first run failed
+    on made the notification ``failed`` even when the second run recovered
+    it. An instance that was deleted, or that Nova finished evacuating after
+    the first run had given up on it, is not a failure either.
+upgrade:
+  - |
+    A database migration adds the column ``original_vm_state`` to the table
+    ``vmoves``.

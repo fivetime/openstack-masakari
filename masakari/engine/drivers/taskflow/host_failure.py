@@ -63,6 +63,20 @@ def _require_forced_down(task, host_name):
     raise exception.HostRecoveryFailureException(message=msg)
 
 
+def _latest_vmoves(context, notification_uuid):
+    """Return the newest vmove of each instance of a notification.
+
+    A notification that failed is processed once more, and that run records
+    vmoves of its own next to those of the first.
+    """
+    latest = {}
+    for vmove in objects.VMoveList.get_all_vmoves(context, notification_uuid):
+        known = latest.get(vmove.instance_uuid)
+        if known is None or vmove.id > known.id:
+            latest[vmove.instance_uuid] = vmove
+    return latest
+
+
 class DisableComputeServiceTask(base.MasakariTask):
     def __init__(self, context, novaclient, **kwargs):
         kwargs['requires'] = ["host_name"]
@@ -94,6 +108,21 @@ class PrepareHAEnabledInstancesTask(base.MasakariTask):
                                                             **kwargs)
 
     def execute(self, host_name, notification_uuid):
+        earlier_vmoves = _latest_vmoves(self.context, notification_uuid)
+
+        def _original_vm_state(instance):
+            """The state an earlier run found the instance in, if any.
+
+            An evacuation that failed, and Masakari itself to be able to
+            evacuate, leave an instance in error. Any other state is not
+            theirs, and is then the state to recover.
+            """
+            earlier = earlier_vmoves.get(instance.id)
+            if (earlier is None or
+                    getattr(instance, "OS-EXT-STS:vm_state") != 'error'):
+                return None
+            return earlier.original_vm_state
+
         def _filter_instances(instance_list):
             ha_enabled_instances = []
             non_ha_enabled_instances = []
@@ -103,8 +132,10 @@ class PrepareHAEnabledInstancesTask(base.MasakariTask):
             for instance in instance_list:
                 is_instance_ha_enabled = strutils.bool_from_string(
                     instance.metadata.get(ha_enabled_key, False))
-                if CONF.host_failure.ignore_instances_in_error_state and (
-                        getattr(instance, "OS-EXT-STS:vm_state") == "error"):
+                vm_state = (_original_vm_state(instance) or
+                            getattr(instance, "OS-EXT-STS:vm_state"))
+                if (CONF.host_failure.ignore_instances_in_error_state and
+                        vm_state == "error"):
                     if is_instance_ha_enabled:
                         msg = ("Ignoring recovery of HA_Enabled instance "
                                "'%(instance_id)s' as it is in 'error' state."
@@ -164,6 +195,7 @@ class PrepareHAEnabledInstancesTask(base.MasakariTask):
             vmove.source_host = host_name
             vmove.status = fields.VMoveStatus.PENDING
             vmove.type = fields.VMoveType.EVACUATION
+            vmove.original_vm_state = _original_vm_state(instance)
             vmove.create()
 
         # List of instance UUID
@@ -419,9 +451,7 @@ class EvacuateInstancesTask(base.MasakariTask):
                     start_time=timeutils.utcnow())
                 _wait_for_evacuation(
                     _wait_for_running_evacuation_confirmation, migration.id)
-                # Unlike below, nothing is stopped or reset afterwards: the
-                # state the instance had before the failure was known only
-                # to the run that started the evacuation.
+                # Unlike below, nothing is stopped or reset afterwards.
                 instance = self.novaclient.get_server(context, instance_uuid)
                 _update_vmove(
                     vmove,
@@ -429,6 +459,12 @@ class EvacuateInstancesTask(base.MasakariTask):
                     dest_host=getattr(
                         instance, "OS-EXT-SRV-ATTR:hypervisor_hostname"))
                 return
+
+            # The state to recover, kept for a later run: from here on the
+            # instance may be left in error.
+            original_vm_state = vmove.original_vm_state or vm_state
+            vmove.original_vm_state = original_vm_state
+            vmove.save()
 
             # Nova evacuates an instance only when vm_state is in active,
             # stopped or error state. If an instance is in other than active,
@@ -438,9 +474,6 @@ class EvacuateInstancesTask(base.MasakariTask):
             if vm_state not in ['active', 'error', 'stopped']:
                 self.novaclient.reset_instance_state(context, instance.id)
                 instance = self.novaclient.get_server(context, instance.id)
-                power_state = getattr(instance, "OS-EXT-STS:power_state")
-                if vm_state == 'resized' and power_state != SHUTDOWN:
-                    stop_instance = False
 
             elif vm_state == 'stopped' and task_state is None:
                 # If vm_state is stopped and task_state is none, the instance
@@ -457,6 +490,10 @@ class EvacuateInstancesTask(base.MasakariTask):
                 if vm_state == 'active':
                     stop_instance = False
 
+            if (original_vm_state == 'resized' and
+                    getattr(instance, "OS-EXT-STS:power_state") != SHUTDOWN):
+                stop_instance = False
+
             # start to evacuate the instance
             _update_vmove(
                 vmove,
@@ -467,12 +504,12 @@ class EvacuateInstancesTask(base.MasakariTask):
 
             _wait_for_evacuation()
 
-            if vm_state != 'active':
+            if original_vm_state != 'active':
                 if stop_instance:
                     self._stop_after_evacuation(self.context, instance)
                     # If the instance was in 'error' state before failure
                     # it should be set to 'error' after recovery.
-                    if vm_state == 'error':
+                    if original_vm_state == 'error':
                         self.novaclient.reset_instance_state(
                             context, instance.id)
 
@@ -512,6 +549,29 @@ class EvacuateInstancesTask(base.MasakariTask):
                         "Failed to unlock instance %(uuid)s after "
                         "evacuation: %(error)s",
                         {'uuid': instance.id, 'error': unlock_err})
+
+    def _recovered_since(self, vmove, attempted):
+        """Whether an instance whose last vmove failed needs nothing more.
+
+        It may have been deleted. One this run was not given, because it is
+        no longer on the failed host, was moved after an earlier run had
+        given up on it.
+        """
+        try:
+            instance = self.novaclient.get_server(self.context,
+                                                  vmove.instance_uuid)
+        except exception.NotFound:
+            return True
+        except Exception as e:
+            LOG.warning("Cannot tell what became of instance %(uuid)s: "
+                        "%(error)s",
+                        {'uuid': vmove.instance_uuid, 'error': e})
+            return False
+        if not attempted or vmove.instance_uuid in attempted:
+            return False
+        host = getattr(instance, "OS-EXT-SRV-ATTR:hypervisor_hostname")
+        return (host not in (None, vmove.source_host) and
+                getattr(instance, "OS-EXT-STS:vm_state") != 'error')
 
     def execute(self, host_name, notification_uuid, reserved_host=None):
         _require_forced_down(self, host_name)
@@ -576,8 +636,14 @@ class EvacuateInstancesTask(base.MasakariTask):
                                     vmove, reserved_host)
             thread_pool.waitall()
 
-            all_vmoves = objects.VMoveList.get_all_vmoves(
-                self.context, notification_uuid)
+            # Only the last attempt at an instance counts: a failure an
+            # earlier run recorded says nothing about this one.
+            all_vmoves = list(_latest_vmoves(
+                self.context, notification_uuid).values())
+            all_vmoves = [
+                i for i in all_vmoves
+                if i.status == fields.VMoveStatus.SUCCEEDED or
+                not self._recovered_since(i, instance_list)]
 
             succeeded_vmoves = [i.instance_uuid for i in all_vmoves
                     if i.status == fields.VMoveStatus.SUCCEEDED]

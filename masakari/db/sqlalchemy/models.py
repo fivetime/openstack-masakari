@@ -168,3 +168,4 @@ class VMove(BASE, MasakariAPIBase, models.SoftDeleteMixin):
     type = Column(String(36), nullable=True)
     status = Column(String(255), nullable=True)
     message = Column(Text)
+    original_vm_state = Column(String(255), nullable=True)

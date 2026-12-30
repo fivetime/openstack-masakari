@@ -26,7 +26,9 @@ LOG = logging.getLogger(__name__)
 @base.MasakariObjectRegistry.register
 class VMove(base.MasakariPersistentObject, base.MasakariObject,
             base.MasakariObjectDictCompat):
-    VERSION = '1.0'
+    # Version 1.0: Initial version
+    # Version 1.1: Added original_vm_state
+    VERSION = '1.1'
 
     fields = {
         'id': fields.IntegerField(),
@@ -41,6 +43,8 @@ class VMove(base.MasakariPersistentObject, base.MasakariObject,
         'type': fields.VMoveTypeField(nullable=True),
         'status': fields.VMoveStatusField(nullable=True),
         'message': fields.StringField(nullable=True),
+        # The state the instance was in before its recovery began.
+        'original_vm_state': fields.StringField(nullable=True),
         }
 
     @staticmethod

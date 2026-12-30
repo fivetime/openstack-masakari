@@ -104,6 +104,12 @@ class MigrationsWalk(
             ['deleted', 'generated_time'],
             indexes.get('notifications_deleted_generated_time_idx'))
 
+    def _check_5d1e8b7c4a26(self, connection):
+        columns = {column['name']: column for column in
+                   sqlalchemy.inspect(connection).get_columns('vmoves')}
+
+        self.assertTrue(columns['original_vm_state']['nullable'])
+
     def test_walk_versions(self):
         with self.engine.begin() as connection:
             self.config.attributes['connection'] = connection

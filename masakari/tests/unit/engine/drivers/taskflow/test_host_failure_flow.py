@@ -1380,3 +1380,221 @@ class EvacuationInProgressTestCase(base.TestCase):
         self.assertEqual(3600, limit())
         self.override_config("evacuation_in_progress_timeout", 0)
         self.assertEqual(0, limit())
+
+
+@mock.patch.object(nova.API, "lock_server")
+@mock.patch.object(nova.API, "unlock_server")
+@mock.patch('masakari.compute.nova.novaclient')
+class RecoveryRetryTestCase(base.TestCase):
+    """The second run of a notification whose first run failed."""
+
+    def setUp(self):
+        super(RecoveryRetryTestCase, self).setUp()
+        self.ctxt = context.get_admin_context()
+        self.override_config("wait_period_after_evacuation", 2)
+        self.override_config("wait_period_after_power_off", 2)
+        self.source = "fake-host"
+        self.target = "fake-host-1"
+        self.novaclient = nova.API()
+        self.fake_client = fakes.FakeNovaClient()
+        self.servers = self.fake_client.servers
+        self.real_evacuate = self.servers.evacuate
+
+    def _server(self, id, vm_state='active', **kwargs):
+        return self.servers.create(id=id, host=self.source,
+                                   vm_state=vm_state, ha_enabled=True,
+                                   **kwargs)
+
+    def _no_valid_host(self, *ids):
+        """Let Nova find no host for some instances."""
+        def evacuate(uuid, host=None):
+            if uuid not in ids:
+                return self.real_evacuate(uuid, host)
+            setattr(self.servers.get(uuid), 'OS-EXT-STS:vm_state', 'error')
+            raise exception.InstanceEvacuateFailed(instance_uuid=uuid)
+        self.servers.evacuate = evacuate
+
+    def _run(self):
+        host_failure.PrepareHAEnabledInstancesTask(
+            self.ctxt, self.novaclient).execute(
+                self.source, uuids.notification)
+        host_failure.EvacuateInstancesTask(
+            self.ctxt, self.novaclient,
+            update_host_method=manager.update_host_method).execute(
+                self.source, uuids.notification)
+
+    def _first_run_fails(self, *ids):
+        self._no_valid_host(*ids)
+        self.assertRaises(exception.HostRecoveryFailureException, self._run)
+        self.servers.evacuate = self.real_evacuate
+
+    def _forget_moved(self):
+        """Nova lists by host; the fake client lists everything."""
+        moved = [s for s in self.servers._servers if getattr(
+            s, 'OS-EXT-SRV-ATTR:hypervisor_hostname') != self.source]
+        self.servers.list = lambda **kwargs: [
+            s for s in self.servers._servers if s not in moved]
+
+    def _vm_state(self, id):
+        return getattr(self.servers.get(id), 'OS-EXT-STS:vm_state')
+
+    def test_an_active_instance_ends_active(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # The error state is the first run's doing, not the instance's
+        # state before the host failed.
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._first_run_fails(uuids.one)
+        self.assertEqual('error', self._vm_state(uuids.one))
+
+        self._run()
+
+        self.assertEqual('active', self._vm_state(uuids.one))
+        self.assertEqual([], self.servers.stop_calls)
+        self.assertEqual([], self.servers.reset_state_calls)
+
+    def test_a_stopped_instance_ends_stopped(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # Nova starts what it evacuates in error, so it has to be stopped.
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one, vm_state='stopped', power_state=4)
+        self._first_run_fails(uuids.one)
+
+        self._run()
+
+        self.assertEqual('stopped', self._vm_state(uuids.one))
+        self.assertEqual([uuids.one], self.servers.stop_calls)
+        self.assertEqual([], self.servers.reset_state_calls)
+
+    def test_a_resized_running_instance_ends_active(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one, vm_state='resized')
+        self._first_run_fails(uuids.one)
+
+        self._run()
+
+        self.assertEqual('active', self._vm_state(uuids.one))
+        self.assertEqual([], self.servers.stop_calls)
+
+    def test_an_errored_instance_ends_errored(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one, vm_state='error')
+        self._first_run_fails(uuids.one)
+
+        self._run()
+
+        self.assertEqual('error', self._vm_state(uuids.one))
+        self.assertEqual([uuids.one], self.servers.stop_calls)
+
+    def test_a_third_run_still_knows_the_first_state(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # auto_priority runs a second workflow within one run.
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._first_run_fails(uuids.one)
+        self._first_run_fails(uuids.one)
+
+        self._run()
+
+        self.assertEqual('active', self._vm_state(uuids.one))
+
+    def test_a_state_changed_in_between_is_the_state(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # Somebody reset the instance after the first run.
+        mock_novaclient.return_value = self.fake_client
+        server = self._server(uuids.one, vm_state='stopped')
+        self._first_run_fails(uuids.one)
+        setattr(server, 'OS-EXT-STS:vm_state', 'active')
+
+        self._run()
+
+        self.assertEqual('active', self._vm_state(uuids.one))
+        self.assertEqual([], self.servers.stop_calls)
+
+    def test_what_the_first_run_left_in_error_is_not_ignored(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        self.override_config("ignore_instances_in_error_state", True,
+                             "host_failure")
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._first_run_fails(uuids.one)
+
+        self._run()
+
+        self.assertEqual('active', self._vm_state(uuids.one))
+
+    def test_a_retry_that_recovers_the_rest_succeeds(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._server(uuids.two)
+        self._first_run_fails(uuids.two)
+        self._forget_moved()
+
+        # Does not raise.
+        self._run()
+
+    def test_a_retry_that_fails_again_fails(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._server(uuids.two)
+        self._first_run_fails(uuids.two)
+        self._forget_moved()
+
+        self._first_run_fails(uuids.two)
+
+    def _gone(self, id):
+        real_get = self.servers.get
+
+        def get(uuid):
+            if uuid == id:
+                raise exception.NotFound(reason='deleted')
+            return real_get(uuid)
+        self.servers.get = get
+        self.servers.list = lambda **kwargs: [
+            s for s in self.servers._servers if s.id != id]
+
+    def test_an_instance_deleted_since_is_not_a_failure(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._server(uuids.two)
+        self._first_run_fails(uuids.one, uuids.two)
+        self._gone(uuids.one)
+
+        # Does not raise.
+        self._run()
+
+    def test_an_instance_that_moved_after_all_is_not_a_failure(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # The first run timed out on it and Nova finished it later.
+        mock_novaclient.return_value = self.fake_client
+        late = self._server(uuids.one)
+        self._server(uuids.two)
+        self._first_run_fails(uuids.one, uuids.two)
+        setattr(late, 'OS-EXT-SRV-ATTR:hypervisor_hostname', self.target)
+        setattr(late, 'OS-EXT-STS:vm_state', 'active')
+        self._forget_moved()
+
+        # Does not raise.
+        self._run()
+
+    def test_an_instance_nova_cannot_tell_about_is_a_failure(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one)
+        self._server(uuids.two)
+        self._first_run_fails(uuids.one, uuids.two)
+        real_get = self.servers.get
+
+        def get(uuid):
+            if uuid == uuids.one:
+                raise exception.MasakariException(reason='no answer')
+            return real_get(uuid)
+        self.servers.get = get
+        self.servers.list = lambda **kwargs: [real_get(uuids.two)]
+
+        self.assertRaises(exception.HostRecoveryFailureException, self._run)

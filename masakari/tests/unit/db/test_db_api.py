@@ -629,7 +629,8 @@ class VMoveTestCase(base.TestCase, ModelsObjectComparatorMixin):
             'end_time': None,
             'type': 'evacuation',
             'status': 'pending',
-            'message': None
+            'message': None,
+            'original_vm_state': None
         }
 
     def _get_fake_values_list(self):
@@ -644,7 +645,8 @@ class VMoveTestCase(base.TestCase, ModelsObjectComparatorMixin):
              'end_time': None,
              'type': 'evacuation',
              'status': 'pending',
-             'message': None},
+             'message': None,
+             'original_vm_state': None},
             {'uuid': uuidsentinel.vmove_2,
              'notification_uuid': uuidsentinel.notification,
              'instance_uuid': uuidsentinel.instance_uuid_2,
@@ -655,7 +657,8 @@ class VMoveTestCase(base.TestCase, ModelsObjectComparatorMixin):
              'end_time': None,
              'type': 'evacuation',
              'status': 'pending',
-             'message': None},
+             'message': None,
+             'original_vm_state': None},
             {'uuid': uuidsentinel.vmove_3,
              'notification_uuid': uuidsentinel.notification,
              'instance_uuid': uuidsentinel.instance_uuid_3,
@@ -666,7 +669,8 @@ class VMoveTestCase(base.TestCase, ModelsObjectComparatorMixin):
              'end_time': None,
              'type': 'evacuation',
              'status': 'pending',
-             'message': None}]
+             'message': None,
+             'original_vm_state': None}]
 
     def _create_vmove(self, values):
         return db.vmove_create(self.ctxt, values)
@@ -701,7 +705,8 @@ class VMoveTestCase(base.TestCase, ModelsObjectComparatorMixin):
                    'end_time': None,
                    'type': 'evacuation',
                    'status': 'succeeded',
-                   'message': None}
+                   'message': None,
+                   'original_vm_state': None}
         ignored_keys = ['deleted', 'created_at', 'updated_at', 'deleted_at',
                         'id']
         self._create_vmove(self._get_fake_values())

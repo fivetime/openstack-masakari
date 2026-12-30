@@ -160,6 +160,23 @@ class VMoveTestCase(base.TestCase):
         self._assert_vmove_data(self.vmove_1,
                                 _make_vmove_obj(vmove))
 
+    @mock.patch.object(ha_api.VMoveAPI, 'get_all')
+    @mock.patch.object(ha_api.VMoveAPI, 'get_vmove')
+    def test_what_only_the_engine_needs_is_not_shown(
+            self, mock_get_vmove, mock_get_all):
+        self.vmove_1.original_vm_state = 'active'
+        mock_get_vmove.return_value = self.vmove_1
+        mock_get_all.return_value = [self.vmove_1]
+
+        shown = self.controller.show(self.req,
+                                     uuidsentinel.fake_notification1,
+                                     uuidsentinel.fake_vmove_1)['vmove']
+        listed = self.controller.index(
+            self.req, uuidsentinel.fake_notification1)['vmoves'][0]
+
+        self.assertNotIn('original_vm_state', shown)
+        self.assertNotIn('original_vm_state', listed)
+
     @mock.patch.object(ha_api.VMoveAPI, 'get_vmove')
     def test_show_missing_notification(self, mock_get_vmove):
         notification = uuidsentinel.fake_notification1
