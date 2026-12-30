@@ -618,3 +618,15 @@ class ContainerRecoveryTestCase(base.TestCase):
 
         self.assertEqual(STATUS.IGNORED, self._statuses()[uuids.one])
         self.assertEqual('move.was-being-created', self._reason(uuids.one))
+
+    def test_what_was_deleted_on_the_way_is_left_alone(self):
+        self.zun.add(uuids.one)
+        self.zun.evacuate = lambda resource_type, uuid: dict(self.zun.record(
+            uuid, status=zun.MOVE_ABANDONED,
+            reason='move.deleted', detail='deleted by its owner'))
+
+        # Does not raise.
+        self._run()
+
+        self.assertEqual(STATUS.IGNORED, self._statuses()[uuids.one])
+        self.assertEqual('move.deleted', self._reason(uuids.one))

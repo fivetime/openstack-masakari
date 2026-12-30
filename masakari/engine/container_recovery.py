@@ -56,6 +56,11 @@ LEFT_ALONE = {
     zun.NO_COMPATIBLE_HOST: 'no other host can run it; it can only be '
                             'recovered with its host',
 }
+# The same for a move that Zun had accepted.
+NOTHING_TO_MOVE = {
+    zun.WAS_BEING_CREATED: 'its owner has to create it again',
+    zun.DELETED: 'it was deleted on the way',
+}
 
 # The message of a vmove that did not succeed starts with one of these, or
 # with a code of Zun, and a colon. Alerts are made of them.
@@ -306,10 +311,9 @@ class ContainerHostRecovery(object):
                 self._end(move, fields.VMoveStatus.SUCCEEDED,
                           dest_host=record.get('dest_host'))
                 return
-            if record.get('reason') == zun.WAS_BEING_CREATED:
-                self._end(move, fields.VMoveStatus.IGNORED,
-                          '%s: its owner has to create it again' %
-                          zun.WAS_BEING_CREATED)
+            if record.get('reason') in NOTHING_TO_MOVE:
+                self._end(move, fields.VMoveStatus.IGNORED, '%s: %s' % (
+                    record['reason'], NOTHING_TO_MOVE[record['reason']]))
                 return
             if record['status'] in zun.MOVE_ENDS:
                 self._fail(move, MOVE_ABANDONED if record['status'] ==

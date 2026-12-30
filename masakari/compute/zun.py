@@ -55,9 +55,10 @@ MOVE_ABANDONED = 'abandoned'
 MOVE_ENDS = (MOVE_DONE, MOVE_ERROR, MOVE_ABANDONED)
 MOVE_SCHEDULING = 'scheduling'
 
-# The reason of a move that was abandoned at once: there was nothing yet to
-# move.
+# The reasons of a move that was abandoned because nothing is left to move: it
+# was still being created, or it was deleted on the way.
 WAS_BEING_CREATED = 'move.was-being-created'
+DELETED = 'move.deleted'
 
 
 class Unavailable(exception.MasakariException):
