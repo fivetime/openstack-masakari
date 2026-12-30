@@ -60,6 +60,8 @@ MOVE_SCHEDULING = 'scheduling'
 WAS_BEING_CREATED = 'move.was-being-created'
 DELETED = 'move.deleted'
 
+MOVES_PER_PAGE = 200
+
 
 class Unavailable(exception.MasakariException):
     """Zun gave no answer, or none that says anything; worth another try."""
@@ -179,15 +181,14 @@ class API(object):
             raise Unavailable(reason=reason)
         raise Rejected(reason=reason)
 
-    def _list(self, path, key, **params):
+    def _pages(self, path, key, **params):
         """All pages. One may be empty and still not be the last."""
-        found = []
         while True:
             body = self._request('GET', path, **params)
-            found.extend(body.get(key) or [])
+            yield body.get(key) or []
             following = body.get('next')
             if not following:
-                return found
+                return
             # Of the link only what is asked counts: its host may be one
             # that is reached from elsewhere.
             asked = dict(parse.parse_qsl(parse.urlsplit(following).query))
@@ -195,6 +196,10 @@ class API(object):
                     asked['marker'] == params.get('marker')):
                 raise Unavailable(reason='%s does not end' % path)
             params = asked
+
+    def _list(self, path, key, **params):
+        return [found for page in self._pages(path, key, **params)
+                for found in page]
 
     def _services(self, host):
         return [service for service in self._list('/v1/services', 'services')
@@ -233,12 +238,18 @@ class API(object):
         return self._request('DELETE',
                              self._evacuate_path(resource_type, uuid))
 
-    def moves(self, source_host):
-        """The newest move of each container and capsule from a host."""
+    def moves(self, source_host, since):
+        """The newest move of each container and capsule from a host.
+
+        Zun keeps every move there ever was, so those from before a time are
+        not looked for. Some of them may be returned all the same.
+        """
         newest = {}
-        for move in self._list('/v1/moves', 'moves', source_host=source_host):
-            known = newest.get(move['resource_uuid'])
-            if known is None or (parse_time(move['created_at']) >=
-                                 parse_time(known['created_at'])):
-                newest[move['resource_uuid']] = move
+        for page in self._pages('/v1/moves', 'moves', source_host=source_host,
+                                sort_key='created_at', sort_dir='desc',
+                                limit=MOVES_PER_PAGE):
+            for move in page:
+                newest.setdefault(move['resource_uuid'], move)
+            if page and parse_time(page[-1]['created_at']) < since:
+                break
         return newest

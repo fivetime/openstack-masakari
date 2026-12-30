@@ -13,6 +13,8 @@
 import datetime
 from unittest import mock
 
+from oslo_utils import timeutils
+
 from masakari.compute import zun
 from masakari import context
 from masakari.engine import container_recovery
@@ -146,10 +148,12 @@ class FakeZun(object):
             record['status'] = 'abandoning'
         return dict(record)
 
-    def moves(self, source_host):
+    def moves(self, source_host, since):
         self._answer()
+        # Zun may list older ones too, but need not.
         return {record['resource_uuid']: dict(record)
-                for record in self.records}
+                for record in self.records
+                if zun.parse_time(record['created_at']) >= since}
 
 
 class ContainerRecoveryTestCase(base.TestCase):
@@ -466,6 +470,36 @@ class ContainerRecoveryTestCase(base.TestCase):
         self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])
         self.assertEqual('zun-2', self._vmoves()[uuids.one].dest_host)
 
+    def test_the_clock_of_zun_may_be_behind(self):
+        self.zun.add(uuids.one)
+        self._recovery()._prepare()
+        written = timeutils.normalize_time(
+            self._vmoves()[uuids.one].created_at)
+        for minutes, status in ((6, STATUS.IGNORED), (4, STATUS.SUCCEEDED)):
+            self.zun.records.clear()
+            self.zun.finish(self.zun.record(uuids.one, created_at=(
+                written - datetime.timedelta(minutes=minutes)).isoformat()))
+            vmove = self._vmoves()[uuids.one]
+            vmove.status = STATUS.PENDING
+            vmove.save()
+
+            self._run()
+
+            self.assertEqual(status, self._statuses()[uuids.one])
+
+    def test_the_oldest_move_is_followed_beside_a_newer_one(self):
+        self.override_config('max_concurrent_moves', 2,
+                             'container_host_failure')
+        for uuid, takes in ((uuids.old, 100), (uuids.short, 10),
+                            (uuids.long, 400), (uuids.waiting, 10)):
+            self.zun.add(uuid)
+            self.zun.takes[uuid] = takes
+
+        self._run()
+
+        # It gets the slot of the oldest as soon as that is done.
+        self.assertLess(self._asked(uuids.waiting)[0], 150)
+
     def test_another_run_leaves_failures_alone(self):
         self.zun.add(uuids.one)
         self.zun.refusals[uuids.one] = zun.Rejected(reason='no')
@@ -549,8 +583,8 @@ class ContainerRecoveryTestCase(base.TestCase):
         old = self.zun.record(uuids.one, status=zun.MOVE_ERROR,
                               created_at='2020-01-01T00:00:00')
         real = self.zun.moves
-        self.zun.moves = lambda host: (
-            {uuids.one: dict(old)} if self.zun.seconds < 30 else real(host))
+        self.zun.moves = lambda *args: (
+            {uuids.one: dict(old)} if self.zun.seconds < 30 else real(*args))
 
         self._run()
 

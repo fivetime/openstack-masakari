@@ -161,7 +161,8 @@ class ZunClientTestCase(base.TestCase):
 
     def test_no_connection(self):
         self._answer(ks_exc.ConnectFailure('no route'))
-        self.assertRaises(zun.Unavailable, self.api.moves, 'h')
+        self.assertRaises(zun.Unavailable, self.api.moves, 'h',
+                          datetime.datetime(2026, 12, 30))
 
     def test_paths(self):
         self._answer(Response(202, {}), Response(202, {}))
@@ -177,13 +178,35 @@ class ZunClientTestCase(base.TestCase):
         self._answer(Response(body={'moves': [
             move('new', '2026-12-30T10:00:00.5'),
             move('old', '2026-12-29T10:00:00')]}))
-        self.assertEqual('new', self.api.moves('h')['r']['uuid'])
+        self.assertEqual('new', self.api.moves(
+            'h', datetime.datetime(2026, 12, 29))['r']['uuid'])
+
+    def test_old_moves_are_not_read(self):
+        # Zun keeps every move, so a host that failed often has many.
+        def page(day, more=True):
+            return Response(body={
+                'moves': [{'uuid': day + at, 'resource_uuid': day + at,
+                           'created_at': '2026-12-%sT%s:00:00' % (day, at)}
+                          for at in ('10', '08')],
+                'next': ('http://inside:9517/v1/moves?source_host=h&'
+                         'sort_key=created_at&sort_dir=desc&limit=1&'
+                         'marker=%s' % day) if more else None})
+        self._answer(page('30'), page('29'), page('28', more=False))
+
+        moves = self.api.moves('h', datetime.datetime(2026, 12, 29, 9))
+
+        # The page on which they get too old is the last that is read.
+        self.assertEqual({'3010', '3008', '2910', '2908'}, set(moves))
+        self.assertEqual(2, len(self._asked()))
+        asked = self._asked()[0][2]
+        self.assertEqual(('h', 'created_at', 'desc'), (
+            asked['source_host'], asked['sort_key'], asked['sort_dir']))
 
     @mock.patch('time.monotonic')
     def test_time_is_zuns(self, mock_monotonic):
         mock_monotonic.return_value = 100
         self._answer(Response(body={'moves': []}))
-        self.api.moves('h')
+        self.api.moves('h', datetime.datetime(2026, 12, 30))
         mock_monotonic.return_value = 130
         self.assertEqual(datetime.datetime(2026, 12, 30, 10, 0, 30),
                          self.api.now())

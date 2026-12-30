@@ -220,10 +220,10 @@ class ContainerHostRecovery(object):
         if self.zun.is_on_host(move.vmove.resource_type, self.host,
                                move.uuid):
             return False
-        record = self.zun.moves(self.host).get(move.uuid)
-        since = timeutils.normalize_time(move.vmove.created_at)
+        since = timeutils.normalize_time(move.vmove.created_at) - CLOCK_SLACK
+        record = self.zun.moves(self.host, since).get(move.uuid)
         if (record and record['status'] == zun.MOVE_DONE and
-                zun.parse_time(record['created_at']) + CLOCK_SLACK >= since):
+                zun.parse_time(record['created_at']) >= since):
             # Moved for an engine that did not live to write it down.
             self._end(move, fields.VMoveStatus.SUCCEEDED,
                       dest_host=record.get('dest_host'))
@@ -334,7 +334,12 @@ class ContainerHostRecovery(object):
             self._ask(move)
 
     def _step(self, moves):
-        records = self.zun.moves(self.host)
+        # Asked for also when there is none to follow: it shows whether Zun
+        # answers.
+        since = min((timeutils.normalize_time(move.vmove.start_time)
+                     for move in moves if not move.pending),
+                    default=self.zun.now()) - TIME_SLACK
+        records = self.zun.moves(self.host, since)
         self.unavailable_since = None
 
         for move in moves:
