@@ -16,7 +16,7 @@ features:
     its owner to replace.
 
     The message of a vmove that did not succeed starts with a code and a
-    colon. The code is that of Zun's refusal, such as
+    colon. The code is one of Zun, such as
     ``move.no-compatible-host``, or one of ``recovery.move-failed``,
     ``recovery.move-abandoned``, ``recovery.abandon-stuck``,
     ``recovery.not-accepted``, ``recovery.host-not-fenced``,

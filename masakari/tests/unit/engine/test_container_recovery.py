@@ -605,3 +605,16 @@ class ContainerRecoveryTestCase(base.TestCase):
         self._run()
 
         self.assertEqual(STATUS.SUCCEEDED, self._statuses()[uuids.one])
+
+    def test_what_was_being_created_is_left_alone(self):
+        # Zun answers with a move that has ended, and sets it to Error.
+        self.zun.add(uuids.one)
+        self.zun.evacuate = lambda resource_type, uuid: dict(self.zun.record(
+            uuid, status=zun.MOVE_ABANDONED,
+            reason='move.was-being-created', detail='made anew by its owner'))
+
+        # Does not raise.
+        self._run()
+
+        self.assertEqual(STATUS.IGNORED, self._statuses()[uuids.one])
+        self.assertEqual('move.was-being-created', self._reason(uuids.one))

@@ -58,7 +58,7 @@ LEFT_ALONE = {
 }
 
 # The message of a vmove that did not succeed starts with one of these, or
-# with the code of Zun's refusal, and a colon. Alerts are made of them.
+# with a code of Zun, and a colon. Alerts are made of them.
 MOVE_FAILED = 'recovery.move-failed'
 MOVE_ABANDONED = 'recovery.move-abandoned'
 ABANDON_STUCK = 'recovery.abandon-stuck'
@@ -305,6 +305,11 @@ class ContainerHostRecovery(object):
             if record['status'] == zun.MOVE_DONE:
                 self._end(move, fields.VMoveStatus.SUCCEEDED,
                           dest_host=record.get('dest_host'))
+                return
+            if record.get('reason') == zun.WAS_BEING_CREATED:
+                self._end(move, fields.VMoveStatus.IGNORED,
+                          '%s: its owner has to create it again' %
+                          zun.WAS_BEING_CREATED)
                 return
             if record['status'] in zun.MOVE_ENDS:
                 self._fail(move, MOVE_ABANDONED if record['status'] ==

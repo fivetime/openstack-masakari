@@ -55,6 +55,10 @@ MOVE_ABANDONED = 'abandoned'
 MOVE_ENDS = (MOVE_DONE, MOVE_ERROR, MOVE_ABANDONED)
 MOVE_SCHEDULING = 'scheduling'
 
+# The reason of a move that was abandoned at once: there was nothing yet to
+# move.
+WAS_BEING_CREATED = 'move.was-being-created'
+
 
 class Unavailable(exception.MasakariException):
     """Zun gave no answer, or none that says anything; worth another try."""
