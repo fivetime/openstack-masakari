@@ -261,7 +261,7 @@ class ContainerRecoveryTestCase(base.TestCase):
 
         self._run()
 
-        self.assertEqual(4, len(self._asked(uuids.one)))
+        self.assertEqual([0, 90, 180], self._asked(uuids.one))
         self.assertEqual(1, len(self.zun.records))
 
     def test_left_alone(self):

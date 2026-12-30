@@ -65,12 +65,14 @@ failed while Zun is still at it.
                min=1,
                help='Seconds between two looks at the moves of a host.'),
     cfg.IntOpt('resubmit_interval',
-               default=60,
-               min=5,
+               default=90,
+               min=60,
                help="""
 Seconds after which Zun is asked for a move again that is not done. This does
 not start a second one; it drives on one that has stopped, because no host had
-room or because the zun-api that worked on it went away.
+room or because the zun-api that worked on it went away. Zun leaves alone what
+was worked on within the last 60 seconds, so that a value close to that has
+every other request do nothing.
 """),
 ]
 
