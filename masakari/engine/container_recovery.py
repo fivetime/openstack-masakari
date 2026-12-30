@@ -51,7 +51,7 @@ STALE_AFTER = 600
 # The refusals after which something stays where it is, and that is no
 # failure of the recovery.
 LEFT_ALONE = {
-    zun.FINISHED: 'it has finished and would run again',
+    zun.FINISHED: 'it was not running when its host failed',
     zun.BEING_DELETED: 'it is being deleted',
     zun.NO_COMPATIBLE_HOST: 'no other host can run it; it can only be '
                             'recovered with its host',
