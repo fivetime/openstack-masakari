@@ -177,6 +177,22 @@ class VMoveTestCase(base.TestCase):
         self.assertNotIn('original_vm_state', shown)
         self.assertNotIn('original_vm_state', listed)
 
+    @ddt.data(('1.3', False), ('1.4', True))
+    @ddt.unpack
+    @mock.patch.object(ha_api.VMoveAPI, 'get_vmove')
+    def test_resource_type_by_version(self, version, shown, mock_get_vmove):
+        self.vmove_1.resource_type = 'capsule'
+        mock_get_vmove.return_value = self.vmove_1
+        req = fakes.HTTPRequest.blank(
+            '/v1/notifications/n/vmoves', use_admin_context=True,
+            version=version)
+
+        vmove = self.controller.show(req, uuidsentinel.fake_notification1,
+                                     uuidsentinel.fake_vmove_1)['vmove']
+
+        self.assertEqual('capsule' if shown else None,
+                         vmove.get('resource_type'))
+
     @mock.patch.object(ha_api.VMoveAPI, 'get_vmove')
     def test_show_missing_notification(self, mock_get_vmove):
         notification = uuidsentinel.fake_notification1

@@ -110,6 +110,17 @@ class MigrationsWalk(
 
         self.assertTrue(columns['original_vm_state']['nullable'])
 
+    def _pre_upgrade_8e3b6f0d9c15(self, connection):
+        connection.execute(sqlalchemy.text(
+            "INSERT INTO vmoves (uuid, notification_uuid, instance_uuid, "
+            "instance_name) VALUES ('u', 'n', 'i', 'vm')"))
+
+    def _check_8e3b6f0d9c15(self, connection):
+        # What is there already is of servers.
+        self.assertEqual(
+            ['server'], [row[0] for row in connection.execute(
+                sqlalchemy.text("SELECT resource_type FROM vmoves"))])
+
     def test_walk_versions(self):
         with self.engine.begin() as connection:
             self.config.attributes['connection'] = connection

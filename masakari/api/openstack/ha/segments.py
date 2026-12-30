@@ -85,7 +85,8 @@ class SegmentsController(wsgi.Controller):
         return {'segment': segment}
 
     @wsgi.response(HTTPStatus.CREATED)
-    @extensions.expected_errors((HTTPStatus.FORBIDDEN, HTTPStatus.CONFLICT))
+    @extensions.expected_errors((HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN,
+                                 HTTPStatus.CONFLICT))
     @validation.schema(schema.create, '1.0', '1.1')
     @validation.schema(schema.create_v12, '1.2')
     def create(self, req, body):
@@ -96,12 +97,14 @@ class SegmentsController(wsgi.Controller):
         segment_data = body['segment']
         try:
             segment = self.api.create_segment(context, segment_data)
+        except exception.InvalidInput as e:
+            raise exc.HTTPBadRequest(explanation=e.format_message())
         except exception.FailoverSegmentExists as e:
             raise exc.HTTPConflict(explanation=e.format_message())
         return {'segment': segment}
 
-    @extensions.expected_errors((HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND,
-                                 HTTPStatus.CONFLICT))
+    @extensions.expected_errors((HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN,
+                                 HTTPStatus.NOT_FOUND, HTTPStatus.CONFLICT))
     @validation.schema(schema.update, '1.0', '1.1')
     @validation.schema(schema.update_v12, '1.2')
     def update(self, req, id, body):
@@ -112,6 +115,8 @@ class SegmentsController(wsgi.Controller):
 
         try:
             segment = self.api.update_segment(context, id, segment_data)
+        except exception.InvalidInput as e:
+            raise exc.HTTPBadRequest(explanation=e.format_message())
         except exception.FailoverSegmentNotFound as e:
             raise exc.HTTPNotFound(explanation=e.format_message())
         except (exception.FailoverSegmentExists, exception.Conflict) as e:

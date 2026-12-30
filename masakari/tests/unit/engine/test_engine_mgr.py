@@ -63,6 +63,10 @@ class EngineManagerUnitTestCase(base.NoDBTestCase):
         # says that another engine has it.
         self.mock_claim = self.useFixture(fixtures.MockPatchObject(
             notification_obj.Notification, 'claim', return_value=True)).mock
+        # Nor hosts to look up. See test_container_host_failure for those.
+        self.useFixture(fixtures.MockPatchObject(
+            manager.MasakariManager, '_is_of_container_host',
+            return_value=False))
 
     def _fake_notification_workflow(self, exc=None):
         if exc:

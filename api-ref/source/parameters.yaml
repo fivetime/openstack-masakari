@@ -388,7 +388,8 @@ segment_service_type:
   required: true
   description: |
     The name of service which will be deployed in this segment. As of now
-    user can mention 'COMPUTE' as service_type.
+    user can mention 'COMPUTE' as service_type, or 'container' for hosts that run
+    Zun. The recovery_method of the latter has to be 'auto'.
 segment_uuid:
   description: |
     The UUID of the segment.
@@ -511,6 +512,13 @@ vmove_status:
   in: body
   required: true
   type: string
+vmove_resource_type:
+  description: |
+    What the vmove is of: ``server``, ``container`` or ``capsule``.
+  in: body
+  required: true
+  type: string
+  min_version: 1.4
 vmove_type:
   description: |
     The vmove type.

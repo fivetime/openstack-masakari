@@ -30,6 +30,7 @@ from oslo_utils import timeutils
 
 from masakari.compute import nova
 import masakari.conf
+from masakari.engine import container_recovery
 from masakari.engine import driver
 from masakari.engine import instance_events as virt_events
 from masakari.engine import rpcapi
@@ -202,6 +203,11 @@ class MasakariManager(manager.Manager):
             host_obj = objects.Host.get_by_uuid(
                 context, notification.source_host_uuid)
             host_name = host_obj.name
+            if container_recovery.is_container_segment(
+                    host_obj.failover_segment):
+                return self._handle_container_host_failure(
+                    context, notification, host_obj)
+
             recovery_method = host_obj.failover_segment.recovery_method
 
             if (CONF.host_failure.require_forced_down and
@@ -290,6 +296,73 @@ class MasakariManager(manager.Manager):
 
         return notification_status
 
+    def _handle_container_host_failure(self, context, notification,
+                                       host_obj):
+        """Recover the containers and capsules of a failed Zun host.
+
+        :returns: The status of the notification, or None if it is another
+                  engine's by now.
+        """
+        host_name = host_obj.name
+        status = fields.NotificationStatus.FINISHED
+        error = None
+        try:
+            recovery = container_recovery.ContainerHostRecovery(
+                context, host_name, notification.notification_uuid,
+                keep_alive=container_recovery.KeepAlive(notification))
+            if not recovery.may_run():
+                # The host may still run all it has. It is not put on
+                # maintenance, or its next failure would be refused.
+                msg = ("Recovery of host '%s' is not started because the "
+                       "host is not fenced in Zun.") % host_name
+                LOG.warning("Notification '%(uuid)s' ignored. %(msg)s",
+                            {'uuid': notification.notification_uuid,
+                             'msg': msg})
+                notification.message = msg
+                status = fields.NotificationStatus.IGNORED
+            else:
+                LOG.info("Set host %s on maintenance.", host_name)
+                host_obj.update({'on_maintenance': True})
+                host_obj.save()
+                recovery.run()
+        except exception.SkipHostRecoveryException:
+            pass
+        except exception.NotificationTakenOverException:
+            LOG.warning("Notification '%s' is processed by another engine or "
+                        "has expired; leaving it.",
+                        notification.notification_uuid)
+            return None
+        except Exception as e:
+            error = e
+            # What failed for good is not tried again: Zun has set it to
+            # Error, for whoever made it to replace it.
+            status = (
+                fields.NotificationStatus.FAILED if isinstance(
+                    e, exception.HostRecoveryFinalFailureException) else
+                fields.NotificationStatus.ERROR)
+            LOG.exception("Failed to process notification '%s'.",
+                          notification.notification_uuid)
+            notification.message = str(e)
+            if isinstance(e, exception.HostNotFencedException):
+                # The host is back, and may fail again.
+                host_obj.update({'on_maintenance': False})
+                host_obj.save()
+
+        engine_utils.notify_about_notification_update(
+            context, notification,
+            action=fields.EventNotificationAction.NOTIFICATION_PROCESS,
+            phase=(fields.EventNotificationPhase.ERROR if error else
+                   fields.EventNotificationPhase.END),
+            **({'exception': str(error), 'tb': traceback.format_exc()}
+               if error else {}))
+        return status
+
+    @staticmethod
+    def _is_of_container_host(context, notification):
+        host = objects.Host.get_by_uuid(context,
+                                        notification.source_host_uuid)
+        return container_recovery.is_container_segment(host.failover_segment)
+
     def _process_notification(self, context, notification):
         @utils.synchronized(notification.source_host_uuid, blocking=True)
         def do_process_notification(notification):
@@ -318,7 +391,16 @@ class MasakariManager(manager.Manager):
                             "old_status": notification_db.status})
                 return False
 
-            if notification.type == fields.NotificationType.PROCESS:
+            if (notification.type != fields.NotificationType.COMPUTE_HOST and
+                    self._is_of_container_host(context, notification)):
+                # What there is to do about a process or an instance is done
+                # in Nova.
+                LOG.warning("Notification '%(uuid)s' of type %(type)s is "
+                            "ignored: its host runs Zun.",
+                            {'uuid': notification.notification_uuid,
+                             'type': notification.type})
+                notification_status = fields.NotificationStatus.IGNORED
+            elif notification.type == fields.NotificationType.PROCESS:
                 notification_status = self._handle_notification_type_process(
                     context, notification)
             elif notification.type == fields.NotificationType.VM:
@@ -327,6 +409,9 @@ class MasakariManager(manager.Manager):
             elif notification.type == fields.NotificationType.COMPUTE_HOST:
                 notification_status = self._handle_notification_type_host(
                     context, notification)
+
+            if notification_status is None:
+                return False
 
             LOG.info("Notification %(notification_uuid)s exits with "
                      "status: %(status)s.",
@@ -384,20 +469,50 @@ class MasakariManager(manager.Manager):
                          CONF.retry_notification_new_status_interval))):
                 continue
 
-            if not self._process_notification(context, notification):
-                # Another engine has it. Whether it fails is up to that one.
-                continue
+            if (notification.type == fields.NotificationType.COMPUTE_HOST and
+                    self._is_of_container_host(context, notification)):
+                # Takes long, and the others are not to wait for it.
+                utils.spawn_n(self._process_unfinished_notification, context,
+                              notification)
+            else:
+                self._process_unfinished_notification(context, notification)
 
-            # The notification now is as the workflow left it. Fail it only
-            # if nobody touched it since.
-            if (notification.status == fields.NotificationStatus.ERROR and
-                    notification.claim(fields.NotificationStatus.FAILED)):
-                LOG.error(
-                    "Periodic task 'process_unfinished_notifications': "
-                    "Notification %(notification_uuid)s exits with "
-                    "status: %(status)s.",
-                    {'notification_uuid': notification.notification_uuid,
-                     'status': notification.status})
+    def _process_unfinished_notification(self, context, notification):
+        if not self._process_notification(context, notification):
+            # Another engine has it. Whether it fails is up to that one.
+            return
+
+        # The notification now is as the workflow left it. Fail it only
+        # if nobody touched it since.
+        if (notification.status == fields.NotificationStatus.ERROR and
+                notification.claim(fields.NotificationStatus.FAILED)):
+            LOG.error(
+                "Periodic task 'process_unfinished_notifications': "
+                "Notification %(notification_uuid)s exits with "
+                "status: %(status)s.",
+                {'notification_uuid': notification.notification_uuid,
+                 'status': notification.status})
+
+    @periodic_task.periodic_task(
+        spacing=CONF.process_unfinished_notifications_interval)
+    def _take_over_abandoned_notifications(self, context):
+        """Go on with the recoveries of Zun hosts whose engine is gone.
+
+        Only those can be told: their engine keeps showing that it is there.
+        """
+        for notification in objects.NotificationList.get_all(
+                context, filters={
+                    'status': fields.NotificationStatus.RUNNING,
+                    'type': fields.NotificationType.COMPUTE_HOST}):
+            if (notification.updated_at is None or
+                    not timeutils.is_older_than(
+                        notification.updated_at,
+                        container_recovery.STALE_AFTER) or
+                    not self._is_of_container_host(context, notification)):
+                continue
+            LOG.warning("Notification '%s' has lost its engine; taking it "
+                        "over.", notification.notification_uuid)
+            utils.spawn_n(self._process_notification, context, notification)
 
     @periodic_task.periodic_task(
         spacing=CONF.check_expired_notifications_interval)
@@ -433,6 +548,12 @@ class MasakariManager(manager.Manager):
         try:
             host_obj = objects.Host.get_by_uuid(
                 context, notification.source_host_uuid)
+            if container_recovery.is_container_segment(
+                    host_obj.failover_segment):
+                # No workflow: the vmoves tell how far it is.
+                notification['recovery_workflow_details'] = []
+                return notification
+
             recovery_method = host_obj.failover_segment.recovery_method
 
             progress_details = (

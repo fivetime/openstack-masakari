@@ -336,6 +336,18 @@ class SkipProcessRecoveryException(MasakariException):
     msg_fmt = _('Skipping execution of process recovery workflow.')
 
 
+class HostRecoveryFinalFailureException(HostRecoveryFailureException):
+    """The recovery failed and trying it again would not help."""
+
+
+class HostNotFencedException(HostRecoveryFinalFailureException):
+    msg_fmt = _('The host is not known to be off.')
+
+
+class NotificationTakenOverException(MasakariException):
+    msg_fmt = _('Another engine processes the notification.')
+
+
 class SkipHostRecoveryException(MasakariException):
     msg_fmt = _('Skipping execution of host recovery workflow.')
 

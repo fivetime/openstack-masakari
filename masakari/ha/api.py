@@ -24,8 +24,10 @@ from oslo_utils import uuidutils
 
 from masakari.api import utils as api_utils
 from masakari.compute import nova
+from masakari.compute import zun
 import masakari.conf
 from masakari.coordination import synchronized
+from masakari.engine import container_recovery
 from masakari.engine import rpcapi as engine_rpcapi
 from masakari import exception
 from masakari.i18n import _
@@ -46,6 +48,17 @@ def is_failover_segment_under_recovery(segment):
     }
 
     return segment.is_under_recovery(filters=filters)
+
+
+def _check_recovery_method(service_type, recovery_method):
+    if (service_type or '').lower() == container_recovery.SERVICE_TYPE and (
+            recovery_method != fields.FailoverSegmentRecoveryMethod.AUTO):
+        # Zun chooses the host; there is no reserved one.
+        raise exception.InvalidInput(reason=_(
+            "The recovery method of a segment of service type '%(type)s' has "
+            "to be '%(auto)s'.") % {
+                'type': container_recovery.SERVICE_TYPE,
+                'auto': fields.FailoverSegmentRecoveryMethod.AUTO})
 
 
 class FailoverSegmentAPI(object):
@@ -88,6 +101,8 @@ class FailoverSegmentAPI(object):
 
     def create_segment(self, context, segment_data):
         """Create segment"""
+        _check_recovery_method(segment_data.get('service_type'),
+                               segment_data.get('recovery_method'))
         segment = objects.FailoverSegment(context=context)
         # Populate segment object for create
         segment.name = segment_data.get('name')
@@ -116,6 +131,19 @@ class FailoverSegmentAPI(object):
                     "it is in-use to process notifications.") % uuid
             LOG.error(msg)
             raise exception.FailoverSegmentInUse(msg)
+
+        service_type = segment_data.get('service_type', segment.service_type)
+        _check_recovery_method(service_type, segment_data.get(
+            'recovery_method', segment.recovery_method))
+        to_container = (
+            (service_type or '').lower() == container_recovery.SERVICE_TYPE)
+        if (to_container != container_recovery.is_container_segment(
+                segment) and
+                objects.HostList.get_all(context, filters={
+                    'failover_segment_id': segment.uuid}, limit=1)):
+            raise exception.Conflict(_(
+                "Failover segment %s has hosts, which are not of the other "
+                "service type.") % uuid)
 
         try:
             segment.update(segment_data)
@@ -152,7 +180,13 @@ class FailoverSegmentAPI(object):
 class HostAPI(object):
     """The Host API to manage hosts"""
 
-    def _is_valid_host_name(self, context, name):
+    def _is_valid_host_name(self, context, name, segment):
+        if container_recovery.is_container_segment(segment):
+            try:
+                zun.API(context).find_compute_service(name)
+            except (zun.Unavailable, zun.Rejected) as e:
+                raise exception.MasakariException(message=str(e))
+            return
         novaclient = nova.API()
         novaclient.find_compute_service(context, name)
 
@@ -199,7 +233,7 @@ class HostAPI(object):
         host.reserved = strutils.bool_from_string(
             host_data.get('reserved', False), strict=True)
 
-        self._is_valid_host_name(context, host.name)
+        self._is_valid_host_name(context, host.name, segment)
 
         try:
             host.create()
@@ -226,7 +260,8 @@ class HostAPI(object):
             raise exception.HostInUse(msg)
 
         if 'name' in host_data:
-            self._is_valid_host_name(context, host_data.get('name'))
+            self._is_valid_host_name(context, host_data.get('name'),
+                                     host.failover_segment)
 
         if 'on_maintenance' in host_data:
             host_data['on_maintenance'] = strutils.bool_from_string(

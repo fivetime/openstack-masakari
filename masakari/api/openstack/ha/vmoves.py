@@ -17,6 +17,7 @@
 from http import HTTPStatus
 from webob import exc
 
+from masakari.api import api_version_request
 from masakari.api.openstack import common
 from masakari.api.openstack import extensions
 from masakari.api.openstack import wsgi
@@ -31,9 +32,11 @@ ALIAS = "vmoves"
 INTERNAL_FIELDS = ('original_vm_state',)
 
 
-def _view(vmove):
-    return {key: value for key, value in vmove.items()
-            if key not in INTERNAL_FIELDS}
+def _view(req, vmove):
+    hidden = INTERNAL_FIELDS
+    if not api_version_request.is_supported(req, min_version='1.4'):
+        hidden += ('resource_type',)
+    return {key: value for key, value in vmove.items() if key not in hidden}
 
 
 class VMovesController(wsgi.Controller):
@@ -75,7 +78,7 @@ class VMovesController(wsgi.Controller):
         except exception.NotificationNotFound as ex:
             raise exc.HTTPNotFound(explanation=ex.format_message())
 
-        return {'vmoves': [_view(vmove) for vmove in vmoves]}
+        return {'vmoves': [_view(req, vmove) for vmove in vmoves]}
 
     @extensions.expected_errors((HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN,
                                  HTTPStatus.NOT_FOUND))
@@ -90,7 +93,7 @@ class VMovesController(wsgi.Controller):
         except (exception.NotificationNotFound, exception.VMoveNotFound) as e:
             raise exc.HTTPNotFound(explanation=e.format_message())
 
-        return {'vmove': _view(vmove)}
+        return {'vmove': _view(req, vmove)}
 
 
 class VMoves(extensions.V1APIExtensionBase):

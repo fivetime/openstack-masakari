@@ -1,0 +1,27 @@
+---
+features:
+  - |
+    Masakari can recover the containers and capsules of a failed host that
+    runs Zun. The hosts are put in a failover segment whose service type is
+    ``container`` and whose recovery method is ``auto``; a host is looked up
+    in Zun then, not in Nova. On a ``COMPUTE_HOST`` notification Masakari has
+    Zun move what carries the label named by
+    ``[host_failure] ha_enabled_instance_metadata_key`` with a true value.
+    There is no option to move everything.
+
+    A host is only recovered when Zun reports it as ``fenced``: it was
+    declared powered off and has not been heard of since. A move that is not
+    done within ``[container_host_failure] move_timeout`` is abandoned. What
+    failed is not tried a second time, since Zun has set it to ``Error`` for
+    its owner to replace.
+
+    When the engine that recovers such a host stops, another one goes on
+    where it was. It needs the version 1.84 of Zun's API.
+  - |
+    The version 1.4 of the API adds ``resource_type`` to vmoves. It is
+    ``server``, ``container`` or ``capsule``, and tells what
+    ``instance_uuid`` is of.
+upgrade:
+  - |
+    A database migration adds the column ``resource_type`` to the table
+    ``vmoves``.

@@ -89,6 +89,7 @@ Response
   - status: vmove_status
   - type: vmove_type
   - message: vmove_message
+  - resource_type: vmove_resource_type
 
 **Example List vmoves**
 
@@ -151,6 +152,7 @@ Response
   - status: vmove_status
   - type: vmove_type
   - message: vmove_message
+  - resource_type: vmove_resource_type
 
 **Example Show VMove Details**
 

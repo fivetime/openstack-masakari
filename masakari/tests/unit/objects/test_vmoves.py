@@ -41,7 +41,8 @@ fake_vmove = {
     'status': 'pending',
     'type': 'evacuation',
     'message': None,
-    'original_vm_state': None
+    'original_vm_state': None,
+    'resource_type': 'server'
     }
 
 

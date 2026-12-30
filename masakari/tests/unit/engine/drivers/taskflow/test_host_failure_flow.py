@@ -1598,3 +1598,17 @@ class RecoveryRetryTestCase(base.TestCase):
         self.servers.list = lambda **kwargs: [real_get(uuids.two)]
 
         self.assertRaises(exception.HostRecoveryFailureException, self._run)
+
+    def test_an_instance_moved_but_left_running_is_a_failure(
+            self, mock_novaclient, mock_unlock, mock_lock):
+        # It is on another host and not in error, but was stopped before.
+        mock_novaclient.return_value = self.fake_client
+        self._server(uuids.one, vm_state='stopped', power_state=4)
+        self._first_run_fails(uuids.one)
+
+        def stop(uuid):
+            raise exception.MasakariException(reason='no answer')
+        self.servers.stop = stop
+
+        self.assertRaises(exception.HostRecoveryFailureException, self._run)
+        self.assertEqual('active', self._vm_state(uuids.one))

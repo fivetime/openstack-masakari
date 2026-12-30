@@ -83,6 +83,32 @@ def translate_nova_exception(method):
     return wrapper
 
 
+def privileged_session(cacert=None, insecure=False):
+    """Returns a Keystone session of the privileged user"""
+    # User needs to authenticate to Keystone before querying a service, so
+    # we set auth_url to the identity service endpoint
+    url = CONF.os_privileged_user_auth_url
+
+    LOG.debug('Creating a session of the "%s" user',
+              CONF.os_privileged_user_name)
+
+    # Now that we have the correct auth_url, username, password and
+    # project_name, let's build a Keystone session.
+    loader = keystoneauth1.loading.get_plugin_loader(
+        CONF.keystone_authtoken.auth_type)
+    auth = loader.load_from_options(
+        auth_url=url,
+        username=CONF.os_privileged_user_name,
+        password=CONF.os_privileged_user_password,
+        project_name=CONF.os_privileged_user_tenant,
+        user_domain_name=CONF.os_user_domain_name,
+        project_domain_name=CONF.os_project_domain_name,
+        system_scope=CONF.os_system_scope)
+    session_loader = keystoneauth1.loading.session.Session()
+    return session_loader.load_from_options(
+        auth=auth, cacert=cacert, insecure=insecure)
+
+
 def novaclient(context, timeout=None):
     """Returns a Nova client
 
@@ -100,28 +126,8 @@ def novaclient(context, timeout=None):
         service_catalog=context.service_catalog,
         global_request_id=context.global_id)
 
-    # User needs to authenticate to Keystone before querying Nova, so we set
-    # auth_url to the identity service endpoint
-    url = CONF.os_privileged_user_auth_url
-
-    LOG.debug('Creating a Nova client using "%s" user',
-              CONF.os_privileged_user_name)
-
-    # Now that we have the correct auth_url, username, password and
-    # project_name, let's build a Keystone session.
-    loader = keystoneauth1.loading.get_plugin_loader(
-        CONF.keystone_authtoken.auth_type)
-    auth = loader.load_from_options(
-        auth_url=url,
-        username=context.user_id,
-        password=context.auth_token,
-        project_name=context.project_name,
-        user_domain_name=CONF.os_user_domain_name,
-        project_domain_name=CONF.os_project_domain_name,
-        system_scope=CONF.os_system_scope)
-    session_loader = keystoneauth1.loading.session.Session()
-    keystone_session = session_loader.load_from_options(
-        auth=auth, cacert=CONF.nova_ca_certificates_file,
+    keystone_session = privileged_session(
+        cacert=CONF.nova_ca_certificates_file,
         insecure=CONF.nova_api_insecure)
 
     client_obj = nova_client.Client(

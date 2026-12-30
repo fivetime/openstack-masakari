@@ -28,7 +28,8 @@ class VMove(base.MasakariPersistentObject, base.MasakariObject,
             base.MasakariObjectDictCompat):
     # Version 1.0: Initial version
     # Version 1.1: Added original_vm_state
-    VERSION = '1.1'
+    # Version 1.2: Added resource_type
+    VERSION = '1.2'
 
     fields = {
         'id': fields.IntegerField(),
@@ -45,6 +46,8 @@ class VMove(base.MasakariPersistentObject, base.MasakariObject,
         'message': fields.StringField(nullable=True),
         # The state the instance was in before its recovery began.
         'original_vm_state': fields.StringField(nullable=True),
+        # What instance_uuid is of: a server, a container or a capsule.
+        'resource_type': fields.StringField(),
         }
 
     @staticmethod
